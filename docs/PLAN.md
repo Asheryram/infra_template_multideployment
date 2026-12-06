@@ -2,7 +2,7 @@
 
 Living to-do list for this repo. **To resume in a new session:** say *"continue with docs/PLAN.md"*. Work top to bottom, tick items off here, and commit after each one.
 
-_Last updated: 2026-12-06 · next up: **item 8, A3** (PR feedback on failure). Item 3's CLI part is done; its console dropdown is A6._
+_Last updated: 2026-12-06 · next up: **merge PRs #12–#14, run the WSL e2e, then answer the 3 open decisions in item 8** (B2, C3, D2)._
 
 ---
 
@@ -115,58 +115,54 @@ encrypted at rest and rotatable · someone gets paged when prod is down.
 
 #### A. Agent-ready PR loop
 
-- [x] **A1** `auto_create` preview databases (this PR).
-- [x] **A2** Preview template cloning actually works; per-database templates (this PR).
-- [ ] **A3** PR feedback on failure. The PR comment only appears on success. On failure, update the same comment with:
-  status, the last ~40 lines of redacted output, `MISSING` required vars, pending databases. Agents read this to fix
-  their own PR. Also set a GitHub Deployment status (`environment_url`) so the URL shows in the PR's checks.
-  *Accept:* a PR with a missing `required_env` gets a comment naming the key; e2e asserts the comment body.
-- [ ] **A4** Machine access to gated previews: a Keycloak client-credentials client limited to `class:preview`,
-  accepted by the preview gate as a bearer token. Lets CI and agents hit previews without a browser login.
-  *Accept:* token for app A cannot open app B's preview; token cannot open staging/prod.
-- [ ] **A5** Post-deploy check in `infra.yml` (`check: {service, cmd}`): a one-off container on the env's network runs
-  e.g. `npm run e2e -- --base-url $PREVIEW_URL` after rollout; result is a separate PR check. Fails don't roll back
-  previews, they just report.
-- [ ] **A6** Console "Seed database from…" (finishes item 3) and "Set template from…" with typed confirmation.
-- [ ] **A7** Sanitised template pipeline: `infra db template <app> --from <env> --scrub <sql>`: restore into a scratch DB,
-  run the scrub SQL, refuse if a configured PII check query returns rows, then promote to template. Never `--from prod`
-  without `--allow-prod`. Ship an example scrub file in app-kit.
-- [ ] **A8** Preview containment check: prove a preview never receives prod/staging-scoped variables or a prod DB URL
-  (test, not just convention); per-author preview cap so one agent can't take every slot.
-- [ ] **A9** `AGENTS.md` in this repo and in app-kit: conventions, how to run tests, never edit `inventory/`, how to read
-  the PR comment. Agents follow this file far more reliably than a README.
+- [x] **A1** `auto_create` preview databases (#12).
+- [x] **A2** Preview template cloning actually works; per-database templates (#12).
+- [x] **A3** PR comment on failure: reason, missing vars, pending DBs, redacted output tail (#13).
+- [ ] **A4** Bearer token for gated previews. *Re-scoped:* A5 runs checks inside the environment's network, so CI and
+  agents no longer need to pass the login for automated tests. Build this only if an agent must drive a browser
+  against the public URL. Needs a live Keycloak to test; design: client-credentials client, oauth2-proxy
+  `--skip-jwt-bearer-tokens` with audience = previews client, role claim limited to `class:preview` of one app.
+- [x] **A5** `check:` in infra.yml: post-deploy command on the env network, result on the PR, job fails on red (#14).
+- [x] **A6** Console "Seed from…" (#14). [ ] "Set template from…" button (CLI exists).
+- [x] **A7** `infra db template --from --scrub --check`, example scrub/check SQL in app-kit (#14).
+- [x] **A8** Containment: env-scoped vars never reach previews (tested), `PREVIEW_COMMON_SECRETS=false`, prod DB URLs
+  in previews refused (#14). [ ] Per-author preview cap (needs the PR author passed through the webhook).
+- [x] **A9** `AGENTS.md` + `app-kit/AGENTS.md` (#13).
 
 #### B. Reliability
 
-- [ ] **B1** Restore drill as a scheduled job: monthly, restore the latest restic backup of each prod DB into a scratch DB,
-  run a row-count sanity query, alert on failure. A backup that has never been restored is not a backup.
-- [ ] **B2** Prod off the preview box: an inventory option for a separate prod Postgres (managed or second host) and
-  docs to move one app's prod over with `infra db dump/restore`. Removes the "runaway preview query slows prod" limit.
-- [ ] **B3** Two-server mode: `ROLE=previews|prod` in inventory, webhook routes by environment class. Agents' previews
-  live on a cheap box; prod on its own. (Bigger item; design doc first.)
-- [ ] **B4** DR rehearsal: rebuild a server from `bootstrap/` + backups on a fresh VPS, time it, write the RTO/RPO into
-  `docs/runbook.md`.
-- [ ] **B5** README "Known limits" is stale (rolling deploys + error-rate rollback already exist). Fix the text.
+- [x] **B1** `infra db restore-drill`, monthly cron, host-check alert when failed/overdue (#13).
+- [ ] **B2** Prod off the shared Postgres. **Decision needed:** managed Postgres or a second host? (Board question.)
+- [ ] **B3** Two-server mode (previews box / prod box). Design doc first; depends on B2.
+- [ ] **B4** DR rehearsal on a fresh VPS, record RTO/RPO in the runbook. Needs a VPS and an hour of your time.
+- [x] **B5** README limits are accurate (#13).
+- [x] *Found:* pre-migration snapshot never saved anything; fixed (#14).
 
 #### C. Security
 
-- [ ] **C1** Make `lint.yml` green: existing warnings in `scripts/deploy.sh` (SC1087 at the `@$PG_CONTAINER[:/]` grep —
-  write `${PG_CONTAINER}`), SC2034 on `SCRIPT_NAME`/loop vars across scripts. Then make lint + `local/test-manifest-parser.sh`
-  + the Python unit tests required checks on `main`.
-- [ ] **C2** Secrets at rest: encrypt `/etc/infra/secrets` with age/sops, key only on the host; `infra secrets rotate`.
-- [ ] **C3** Audit log shipped off-box (webhook/S3/Loki) and append-only; include seed/restore/template/access changes.
-- [ ] **C4** Finish item 7 (digest pins, Trivy cadence) and the constrained deploy executor.
+- [x] **C1** Lint green; unit tests in CI (#13). [ ] Make `shellcheck` and `unit-tests` required checks on `main`
+  (GitHub → Settings → Branches; a repo-admin setting, not code).
+- [ ] **C2** Secrets at rest. *Re-scoped:* encrypting `/etc/infra/secrets` with a key on the same disk stops little; the
+  real exposure is copies. Off-server backups are already encrypted by restic. Remaining work: refuse to run backups
+  with `RESTIC_REPOSITORY` unset on `HOST_MODE=dedicated` prod servers, and add `infra secrets rotate <app> <key>`.
+- [ ] **C3** Audit log off-box. **Decision needed:** destination (board question).
+- [ ] **C4** Digest pins + scan cadence. Needs registry access; can't be done from a sandbox.
+- [x] **C5** *Found:* access-control tests didn't load. Fixed, plus 14 policy-engine tests, all in CI (#14).
+- [ ] **C6** *Found:* every action in `policy.ACTIONS` is marked delegable, so the "only a platform admin may grant
+  Privileged actions" guard in `validate_document` never fires: an org admin can grant `database:Dump` or
+  `secrets:Reveal` on prod. Decide: mark Privileged actions non-delegable, or document that org admins are trusted
+  with them.
 
 #### D. Operations
 
-- [ ] **D1** `infra project report` + console summary (item 4).
-- [ ] **D2** Prod uptime alerting with escalation (Uptime Kuma → phone/push), not just a chat webhook.
-- [ ] **D3** Capacity doc: measured RAM/CPU per preview, recommended `MAX_PREVIEWS` per VPS size.
+- [x] **D1** `infra project report [--json]` (#14). [ ] Console view of it.
+- [ ] **D2** Paging when prod is down. **Decision needed:** where to (board question).
+- [ ] **D3** Capacity guide: measure on the real server (`infra project report` gives the numbers).
 
 #### E. Releases & docs
 
-- [ ] **E1** Version the reusable workflows (`v1` tag, changelog); app-kit pins `@v1` instead of `@main`.
-- [ ] **E2** One-page "operate this in 10 minutes a week" checklist in `docs/runbook.md`.
+- [x] **E1** `CHANGELOG.md`, `docs/releasing.md` (#14). [ ] Tag `v1` after merging, then pin app-kit to `@v1`.
+- [x] **E2** "Ten minutes a week" checklist in the runbook (#13).
 
 ---
 

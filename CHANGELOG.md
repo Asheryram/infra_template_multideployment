@@ -1,0 +1,27 @@
+# Changelog
+
+App repos call this repo's reusable workflows (`build-image.yml`, `deploy-webhook.yml`, `destroy-env.yml`) and rely on
+the `infra.yml` format. Anything that changes either is listed here. Breaking changes bump the major version tag
+(`v1` → `v2`) so app repos pinned to `@v1` never break by surprise. See [docs/releasing.md](docs/releasing.md).
+
+## Unreleased
+
+### Added
+- `infra.yml`: `auto_create: [preview|develop|staging]` per database. Previews get their database on first deploy.
+- `infra.yml`: `check:` runs a command against the live services after a deploy and reports it on the PR.
+- `infra db seed <app> <env> --from <env>` and console **Database → Seed from…**.
+- `infra db template <app> --from <env> --scrub <sql> [--check <sql>]`: sanitised preview seed built on the server.
+- `infra db restore-drill` (monthly from cron) and a host-check alert when it fails or is overdue.
+- `infra project report [--json]`.
+- PR comment on **failed** preview deploys: reason, missing variables, pending databases, redacted output.
+- Inventory: `PREVIEW_COMMON_SECRETS` (keep the console's `common` scope out of previews) and `ALLOW_PREVIEW_PROD_DB`.
+- `AGENTS.md` for this repo and `app-kit/AGENTS.md` for app repos.
+
+### Changed
+- A preview deploy is refused when a variable points at any prod database on the shared Postgres.
+- Preview databases are cloned from the `infra db template` seed (this never worked before; see Fixed).
+
+### Fixed
+- `infra db template` had no effect: new previews were always created empty.
+- The pre-migration snapshot never saved anything (it dumped a database name that does not exist).
+- CI lint passes; the console access tests load again.
