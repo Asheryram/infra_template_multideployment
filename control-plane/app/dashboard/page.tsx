@@ -27,9 +27,9 @@ export default async function Dashboard() {
   return (
     <>
       <h1>Your deployments</h1>
-      <p className="lead">Signed in as {u.login}.{" "}
+      <div className="lead">Signed in as {u.login}.{" "}
         <form style={{ display: "inline" }} action={async () => { "use server"; await signOut({ redirectTo: "/" }); }}>
-          <button className="quiet">Sign out</button></form></p>
+          <button className="quiet">Sign out</button></form></div>
 
       <h2>Servers</h2>
       <section>
