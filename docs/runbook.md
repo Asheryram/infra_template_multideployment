@@ -151,7 +151,8 @@ ping URL in `HEARTBEAT_URL`. Test it: `infra host-check`, then stop cron for 25 
 ## Rebuild the server from scratch (disaster recovery)
 1. New VPS, point DNS at it.
 2. `git clone` this repo, copy the inventory, then run `bootstrap/install.sh`.
-3. Restore `/etc/infra` from `etc-infra.tgz` in the latest backup (restic restore).
+3. Restore `/etc/infra` from `etc-infra.tgz` in the latest backup (restic restore). Put `console-access.sqlite3` back in
+   `/var/lib/infra/`, unpack `state.tgz` there (project registry, overrides) and `audit-logs.tgz` into `/var/log/infra/`.
 4. `infra platform up`
 5. Restore roles: `docker exec -i infra-postgres psql -U postgres < globals.sql`, then `infra db restore` for each prod/staging DB.
 6. Re-run the latest `main`/`staging`/`develop` workflows in each repo (or `infra deploy` by hand).

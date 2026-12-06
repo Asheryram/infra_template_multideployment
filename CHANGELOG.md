@@ -13,6 +13,7 @@ the `infra.yml` format. Anything that changes either is listed here. Breaking ch
 - `infra db template <app> --from <env> --scrub <sql> [--check <sql>]`: sanitised preview seed built on the server.
 - `infra db restore-drill` (monthly from cron) and a host-check alert when it fails or is overdue.
 - `infra project report [--json]`.
+- Backups now include the audit logs, the console access database (organizations, groups, policies) and the project registry; a dedicated server running prod alerts when backups never leave it.
 - Alerts: ntfy phone push (`NTFY_TOPIC`, urgent for prod down / platform down), prod URL probe in host-check, outside heartbeat (`HEARTBEAT_URL`).
 - PR comment on **failed** preview deploys: reason, missing variables, pending databases, redacted output.
 - Inventory: `PREVIEW_COMMON_SECRETS` (keep the console's `common` scope out of previews) and `ALLOW_PREVIEW_PROD_DB`.
