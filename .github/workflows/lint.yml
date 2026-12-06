@@ -53,6 +53,19 @@ jobs:
           POSTGRES_PASSWORD: dummy
           DOMAIN: example.test
           COMPOSE_PROFILES: metrics,local-registry
+          # what platform.sh exports on a real server; dummy values are enough to validate the file
+          AUTHENTIK_POSTGRES_PASSWORD: dummy
+          AUTHENTIK_SECRET_KEY: dummy
+          DEPLOY_UID: "1000"
+          DEPLOY_GID: "1000"
+          DOCKER_SOCKET_GID: "999"
+          INFRA_ROOT: /opt/infra
+          SECRETS_ROOT: /etc/infra/secrets
+          DEPLOY_ROOT: /srv/deployments
+          BACKUP_DIR: /srv/backups
+          STATE_DIR: /var/lib/infra
+          LOG_DIR: /var/log/infra
+          LOCK_DIR: /run/lock/infra
         run: docker compose -f platform/docker-compose.yml config --quiet
       - name: Validate infra.yml examples
         run: |
