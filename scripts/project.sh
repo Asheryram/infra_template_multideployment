@@ -12,6 +12,7 @@
 # <app> is the APP_NAME in the repo's manifest. A monorepo with several apps registers each one.
 # Secrets live in $STATE_DIR/projects/<app>.env (0600, deploy user). They're printed once — give
 # the repo INFRA_WEBHOOK_URL and INFRA_WEBHOOK_SECRET as GitHub Actions secrets.
+# shellcheck disable=SC2034  # read by lib/common.sh
 SCRIPT_NAME=project
 # shellcheck source=lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"

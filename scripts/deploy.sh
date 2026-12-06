@@ -9,6 +9,7 @@
 # Each service in infra.yml gets its own host:
 #   service 'web' or 'app' -> <app>[-<env>].<DOMAIN>
 #   any other name         -> <svcname>-<app>[-<env>].<DOMAIN>
+# shellcheck disable=SC2034  # read by lib/common.sh
 SCRIPT_NAME=deploy
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 source "$INFRA_ROOT/scripts/lib/db.sh"
@@ -521,7 +522,7 @@ load_stack "$APP" "$ENV_NAME"
 
 # ----------------------------------------------------------------------------- network + pull
 
-if [[ $USES_PG == true ]] || grep -qs "@$PG_CONTAINER[:/]" "$STACK_DIR"/runtime/*.env; then
+if [[ $USES_PG == true ]] || grep -qs "@${PG_CONTAINER}[:/]" "$STACK_DIR"/runtime/*.env; then
   USES_PG=true
 fi
 ensure_stack_network "$STACK_NETWORK" "$APP" "$ENV_NAME" "$USES_PG"
@@ -708,7 +709,7 @@ if [[ $STRATEGY == rolling ]]; then roll_out; else plain_up; fi
 wait_routed() {
   local host=$1 path=${2:-/} scheme=https i out
   [[ $ROUTER_TLS == true ]] || scheme=http
-  for i in $(seq 1 30); do
+  for _ in $(seq 1 30); do
     if out=$(docker exec infra-traefik wget -q -O /dev/null --no-check-certificate \
                --header "Host: $host" "$scheme://127.0.0.1:443$path" 2>&1); then return 0; fi
     [[ $out == *" 404"* ]] || return 0

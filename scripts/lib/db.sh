@@ -6,8 +6,7 @@
 pg_running() { [[ $(docker inspect -f '{{.State.Running}}' "$PG_CONTAINER" 2>/dev/null) == true ]]; }
 
 pg_wait() {
-  local i
-  for i in $(seq 1 30); do
+  for _ in $(seq 1 30); do
     if docker exec "$PG_CONTAINER" pg_isready -U postgres -q 2>/dev/null; then return 0; fi
     sleep 2
   done

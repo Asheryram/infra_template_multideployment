@@ -7,6 +7,7 @@
 #                               platform containers drops runtime network connections)
 #   infra networks migrate      move every existing environment onto its own private network
 #                               (one-time, after upgrading from the shared infra_proxy/infra_data layout)
+# shellcheck disable=SC2034  # read by lib/common.sh
 SCRIPT_NAME=networks
 # shellcheck source=lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"

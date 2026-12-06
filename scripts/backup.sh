@@ -7,6 +7,7 @@
 # Off-server copies: set RESTIC_REPOSITORY + RESTIC_PASSWORD (and e.g.
 # AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY) in /etc/infra/platform.secrets.env.
 # A backup that only lives on the same disk is not a backup.
+# shellcheck disable=SC2034  # read by lib/common.sh
 SCRIPT_NAME=backup
 # shellcheck source=lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"

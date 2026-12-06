@@ -11,9 +11,12 @@ kc_load_env() {
   . /etc/infra/platform.secrets.env
   set +a
   REALM=${KEYCLOAK_REALM:-infra}
+  # shellcheck disable=SC2034  # used by the scripts that source this file
   ADMIN_GROUP=${KEYCLOAK_PLATFORM_ADMIN_GROUP:-infra-platform-admins}
   : "${DOMAIN:?DOMAIN missing in /etc/infra/infra.env}" "${KEYCLOAK_ADMIN_PASSWORD:?KEYCLOAK_ADMIN_PASSWORD missing}"
+  # shellcheck disable=SC2034  # used by the scripts that source this file
   PUBLIC_SUFFIX=""
+  # shellcheck disable=SC2034
   if [[ ${TLS_MODE:-selfsigned} != external && ${TRAEFIK_HTTPS_PORT:-443} != 443 ]]; then PUBLIC_SUFFIX=":$TRAEFIK_HTTPS_PORT"; fi
   KC=(docker exec -e KCPW="$KEYCLOAK_ADMIN_PASSWORD" -e KCUSER="${KEYCLOAK_ADMIN_USERNAME:-admin}" infra-keycloak)
 }
@@ -23,8 +26,7 @@ kcadm() { "${KC[@]}" /opt/keycloak/bin/kcadm.sh "$@"; }
 kc_login() {
   docker inspect -f '{{.State.Running}}' infra-keycloak 2>/dev/null | grep -q true \
     || { echo "infra-keycloak is not running — run: sudo -u deploy infra platform up" >&2; return 1; }
-  local i
-  for i in $(seq 1 30); do   # Keycloak needs a while to boot on a fresh database
+  for _ in $(seq 1 30); do   # Keycloak needs a while to boot on a fresh database
     if "${KC[@]}" bash -c '/opt/keycloak/bin/kcadm.sh config credentials --server http://localhost:8080 --realm master \
          --user "$KCUSER" --password "$KCPW"' >/dev/null 2>&1; then return 0; fi
     sleep 5
@@ -67,12 +69,12 @@ ensure_client() {
 # delegation), so the console is deliberately create-only: it never edits or resets an account it did not just create
 # and never touches the platform-admin group. Disable the feature entirely with INVITE_CREATE_ACCOUNTS=false.
 ensure_user_admin_client() {
-  local cid=$1 secret=$2 existing id
+  local cid=$1 secret=$2 existing
   existing=$(kcadm get clients -r "$REALM" -q "clientId=$cid" --fields id --format csv --noquotes | kc_csv | head -1)
   local args=(-r "$REALM" -s "clientId=$cid" -s protocol=openid-connect -s publicClient=false -s standardFlowEnabled=false
               -s directAccessGrantsEnabled=false -s implicitFlowEnabled=false -s serviceAccountsEnabled=true -s "secret=$secret")
-  if [[ -n $existing ]]; then kcadm update "clients/$existing" "${args[@]}"; id=$existing; echo "updated client $cid"
-  else id=$(kcadm create clients "${args[@]}" -i | kc_csv); echo "created client $cid"; fi
+  if [[ -n $existing ]]; then kcadm update "clients/$existing" "${args[@]}"; echo "updated client $cid"
+  else kcadm create clients "${args[@]}" -i >/dev/null; echo "created client $cid"; fi
   kcadm add-roles -r "$REALM" --uusername "service-account-$cid" --cclientid realm-management \
     --rolename manage-users --rolename view-users --rolename query-users
   echo "  service account may create/look up users in realm $REALM"

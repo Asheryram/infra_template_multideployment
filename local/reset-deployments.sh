@@ -7,7 +7,6 @@ DEPLOY_ROOT=/srv/deployments
 STATE_DIR=/var/lib/infra
 SECRETS_ROOT=/etc/infra/secrets
 PG_CONTAINER=infra-postgres
-PREFIX=infra
 
 echo "=== Destroying all app stacks ==="
 for stack_dir in "$DEPLOY_ROOT"/*/*; do
@@ -15,8 +14,8 @@ for stack_dir in "$DEPLOY_ROOT"/*/*; do
   app=$(basename "$(dirname "$stack_dir")")
   env=$(basename "$stack_dir")
   echo "  destroying $app/$env"
-  bash "$INFRA_ROOT/scripts/destroy.sh" --app "$app" --env "$env" \
-    $([ "$env" = "prod" ] && echo "--i-really-mean-prod") 2>/dev/null || true
+  extra=(); [[ $env == prod ]] && extra=(--i-really-mean-prod)
+  bash "$INFRA_ROOT/scripts/destroy.sh" --app "$app" --env "$env" "${extra[@]}" 2>/dev/null || true
 done
 
 echo "=== Removing any leftover infra-managed containers ==="
@@ -38,11 +37,11 @@ if docker inspect "$PG_CONTAINER" --format '{{.State.Running}}' 2>/dev/null | gr
 fi
 
 echo "=== Clearing deployment state ==="
-rm -rf "$DEPLOY_ROOT"/*
+rm -rf "${DEPLOY_ROOT:?}"/*
 rm -rf "$STATE_DIR/projects"
 rm -rf "$STATE_DIR/docker"
 rm -rf "$STATE_DIR/incoming"
-rm -rf "$SECRETS_ROOT"/*
+rm -rf "${SECRETS_ROOT:?}"/*
 rm -f  "$STATE_DIR/owned-images"
 
 echo "=== Done. Platform services still running: ==="

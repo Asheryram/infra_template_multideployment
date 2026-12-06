@@ -9,11 +9,11 @@ fail=0
 # 1. behaviour of the pattern itself, with a stand-in that reads stdin like `docker exec -i`
 reader() { cat >/dev/null; }
 rows=$'a|1\nb|2\nc|3'
-old=0; while IFS='|' read -r id _; do reader <<<"" || true; old=$((old+1)); done <<< "$rows"
-new=0; while IFS='|' read -r -u 3 id _; do reader </dev/null || true; new=$((new+1)); done 3<<< "$rows"
+old=0; while IFS='|' read -r _ _; do reader <<<"" || true; old=$((old+1)); done <<< "$rows"
+new=0; while IFS='|' read -r -u 3 _ _; do reader </dev/null || true; new=$((new+1)); done 3<<< "$rows"
 [[ $new == 3 ]] || { echo "fd-3 loop handled $new of 3 rows" >&2; fail=1; }
 # the failure mode: a stdin reader that is NOT redirected eats the rest
-eat=0; while IFS='|' read -r id _; do cat >/dev/null; eat=$((eat+1)); done <<< "$rows"
+eat=0; while IFS='|' read -r _ _; do cat >/dev/null; eat=$((eat+1)); done <<< "$rows"
 [[ $eat == 1 ]] || { echo "test premise broken: expected the unprotected loop to stop after 1 row, saw $eat" >&2; fail=1; }
 
 # 2. the real scripts: every loop over database rows reads from fd 3

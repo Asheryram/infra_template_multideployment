@@ -24,6 +24,7 @@
 #
 # After create/wipe, apply with `infra redeploy <app> <env>` (the console does this for you).
 # The template must come from a SANITISED dump (no real user data).
+# shellcheck disable=SC2034  # read by lib/common.sh
 SCRIPT_NAME=db
 # shellcheck source=lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"

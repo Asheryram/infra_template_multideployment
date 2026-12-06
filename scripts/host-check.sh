@@ -3,6 +3,7 @@
 # at most once per ALERT_REPEAT_MINUTES per problem.
 #
 #   infra host-check
+# shellcheck disable=SC2034  # read by lib/common.sh
 SCRIPT_NAME=host-check
 # shellcheck source=lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"

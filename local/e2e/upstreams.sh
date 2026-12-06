@@ -96,7 +96,7 @@ services:
         to: demo-api/api
 EOF
 G demo-web commit -qam "malicious: declare a route to another project"
-out=$(sim push demo-web develop 2>&1); rc=$?
+rc=0; sim push demo-web develop >/dev/null 2>&1 || rc=$?
 check "a manifest declaring upstreams is REFUSED"            "$rc" 1
 check "…and the message points to the console"               "$(tail -30 "$LOG" | grep -c "'upstreams' is not part of infra.yml")" 1
 G demo-web reset -q --hard HEAD~1
@@ -161,7 +161,7 @@ docker inspect -f '{{json .Config.Labels}}' infra-demo-web-pr-21-web-1 | jq -r '
 check "the API container keeps its service but its own router denies everyone" "$(docker inspect -f '{{json .Config.Labels}}' infra-demo-api-pr-21-api-1 | jq -r '(.["traefik.http.services.infra-demo-api-pr-21-api.loadbalancer.server.port"]) + "/" + (.["traefik.http.routers.infra-demo-api-pr-21-api.middlewares"])')" "8080/deny-all@file"
 
 title "7. Cost of the route (median of 40 calls)"
-med() { local t=(); for i in $(seq 1 40); do t+=("$(curl -sk -o /dev/null --max-time 15 -w '%{time_total}' "$@")"); done; printf '%s\n' "${t[@]}" | sort -n | sed -n 20p; }
+med() { local t=(); for _ in $(seq 1 40); do t+=("$(curl -sk -o /dev/null --max-time 15 -w '%{time_total}' "$@")"); done; printf '%s\n' "${t[@]}" | sort -n | sed -n 20p; }
 via_route=$(med "$WEB/api/health"); own=$(med "$WEB/")
 printf '  frontend own page: %ss · through the route /api/health: %ss (medians)\n' "$own" "$via_route"
 check "the route adds well under 100 ms over the frontend's own page" "$(awk -v a="$via_route" -v b="$own" 'BEGIN{print (a-b < 0.100) ? "yes" : "no"}')" yes

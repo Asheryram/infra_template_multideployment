@@ -8,6 +8,7 @@ shopt -s nullglob
 INFRA_ROOT="${INFRA_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 INFRA_ENV_FILE="${INFRA_ENV_FILE:-/etc/infra/infra.env}"
 INFRA_SECRETS_FILE="${INFRA_SECRETS_FILE:-/etc/infra/platform.secrets.env}"
+# shellcheck disable=SC2034  # read by lib/common.sh
 SCRIPT_NAME="${SCRIPT_NAME:-$(basename "${0%.sh}")}"
 
 # --------------------------------------------------------------------------- logging
@@ -15,6 +16,7 @@ SCRIPT_NAME="${SCRIPT_NAME:-$(basename "${0%.sh}")}"
 log()  { printf '%s [%s] %s\n' "$(date -u +%FT%TZ)" "$SCRIPT_NAME" "$*" >&2; }
 warn() { log "WARN: $*"; }
 die()  { log "ERROR: $*"; exit 1; }
+# shellcheck disable=SC2154  # rc is assigned inside the trap string
 trap 'rc=$?; log "ERROR: command failed (exit $rc) at line $LINENO: $BASH_COMMAND"' ERR
 
 # Print the comment block at the top of the calling script as help text.
