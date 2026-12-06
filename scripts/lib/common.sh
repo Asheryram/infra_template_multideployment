@@ -358,25 +358,37 @@ registry_login() {
 
 # --------------------------------------------------------------------------- alerts
 
-# Posts to ALERT_WEBHOOK_URL. Payload works for Slack, Discord, Teams and Mattermost.
+# Posts to ALERT_WEBHOOK_URL (Slack, Discord, Teams, Mattermost payload) and, with NTFY_TOPIC set, pushes to ntfy
+# (phone notification). ALERT_PRIORITY=urgent (alert_urgent) makes ntfy ring through Do Not Disturb.
 alert() {
   local msg="[$SERVER_NAME] $*"
   log "ALERT: $*"
-  [[ -n ${ALERT_WEBHOOK_URL:-} ]] || return 0
-  curl -fsS -m 10 -H 'Content-Type: application/json' \
-    -d "$(jq -cn --arg t "$msg" '{text: $t, content: $t}')" \
-    "$ALERT_WEBHOOK_URL" >/dev/null || warn "alert webhook failed"
+  if [[ -n ${ALERT_WEBHOOK_URL:-} ]]; then
+    curl -fsS -m 10 -H 'Content-Type: application/json' \
+      -d "$(jq -cn --arg t "$msg" '{text: $t, content: $t}')" \
+      "$ALERT_WEBHOOK_URL" >/dev/null || warn "alert webhook failed"
+  fi
+  if [[ -n ${NTFY_TOPIC:-} ]]; then
+    local prio=${ALERT_PRIORITY:-high} auth=()
+    [[ -z ${NTFY_TOKEN:-} ]] || auth=(-H "Authorization: Bearer $NTFY_TOKEN")
+    curl -fsS -m 10 "${auth[@]}" -H "Title: infra $SERVER_NAME" -H "Priority: $prio" -H "Tags: warning" \
+      --data-binary "$*" "${NTFY_URL:-https://ntfy.sh}/$NTFY_TOPIC" >/dev/null || warn "ntfy push failed"
+  fi
 }
+
+# For "users are affected now": prod down, platform down. Rings through Do Not Disturb on ntfy.
+alert_urgent() { ALERT_PRIORITY=urgent alert "$@"; }
 
 # Same as alert, but at most once per ALERT_REPEAT_MINUTES for a given key.
 alert_throttled() {
   local key=$1; shift
+  local send=alert; if [[ $1 == --urgent ]]; then send=alert_urgent; shift; fi
   local f="$STATE_DIR/alerts/$key" now
   now=$(date +%s)
   mkdir -p "$STATE_DIR/alerts"
   if [[ -f $f ]] && (( now - $(<"$f") < ${ALERT_REPEAT_MINUTES:-60} * 60 )); then return 0; fi
   echo "$now" > "$f"
-  alert "$@"
+  "$send" "$@"
 }
 
 alert_clear() { rm -f "$STATE_DIR/alerts/$1"; }

@@ -579,7 +579,7 @@ plain_up() {
        --wait-timeout "${DEPLOY_WAIT_TIMEOUT:-180}"; then
     "${COMPOSE[@]}" ps -a || true
     "${COMPOSE[@]}" logs --no-color --tail 100 || true
-    alert "deploy FAILED for $STACK ($TAG)"
+    alert "deploy FAILED for $STACK ($TAG)"   # the old version keeps serving, so not urgent
     die "containers did not become healthy within ${DEPLOY_WAIT_TIMEOUT:-180}s"
   fi
 }

@@ -136,6 +136,18 @@ the newest backup of each prod database into a scratch database, compares it wit
 failure. With `RESTIC_REPOSITORY` set it drills the off-server snapshot, which is the copy you would really restore from.
 `infra host-check` alerts when the last drill failed or is more than 40 days old.
 
+## Alerts
+
+| Situation | How you hear about it |
+|---|---|
+| Disk, memory, crash-looping or unhealthy containers, failed deploys / backups / restore drill | chat webhook and/or ntfy (high) |
+| **A prod URL answers 5xx or nothing**, Traefik or Postgres not running | ntfy **urgent**: rings through Do Not Disturb |
+| **The whole server is down** (nothing above can be sent) | the outside heartbeat stops → that service alerts you |
+
+Setup: install the ntfy app, subscribe to a long random topic, put it in `NTFY_TOPIC` in the inventory. Then create a
+check on healthchecks.io (period 10 min, grace 10 min), connect its ntfy integration to the same topic, and put the
+ping URL in `HEARTBEAT_URL`. Test it: `infra host-check`, then stop cron for 25 minutes and wait for the page.
+
 ## Rebuild the server from scratch (disaster recovery)
 1. New VPS, point DNS at it.
 2. `git clone` this repo, copy the inventory, then run `bootstrap/install.sh`.
