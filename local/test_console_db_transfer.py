@@ -36,7 +36,8 @@ class DbTransferTests(unittest.TestCase):
         view = self.store.save_policy("acme", "view", "", {"Statement": [{
             "Effect": "Allow", "Action": ["environment:*", "database:Describe"], "Resource": ["acme/shop/*"]}]}, "t")
         full = self.store.save_policy("acme", "dba", "", {"Statement": [{
-            "Effect": "Allow", "Action": ["environment:*", "database:*"], "Resource": ["acme/shop/*"]}]}, "t")
+            "Effect": "Allow", "Action": ["environment:*", "database:*"], "Resource": ["acme/shop/*"]}]}, "t",
+            platform=True)                 # Privileged actions only take effect in a platform administrator's policy
         self.store.attach_policy(view, self.viewer["uid"])
         self.store.attach_policy(full, self.dba["uid"])
         self.calls = []
@@ -203,7 +204,7 @@ class DbTransferTests(unittest.TestCase):
         self.store.set_member("acme", limited["uid"], "member")
         pol = self.store.save_policy("acme", "previews", "", {"Statement": [
             {"Effect": "Allow", "Action": ["environment:*", "database:Describe"], "Resource": ["acme/shop/*"]},
-            {"Effect": "Allow", "Action": ["database:Restore"], "Resource": ["acme/shop/pr-1"]}]}, "t")
+            {"Effect": "Allow", "Action": ["database:Restore"], "Resource": ["acme/shop/pr-1"]}]}, "t", platform=True)
         self.store.attach_policy(pol, limited["uid"])
         with patch.object(console.Handler, "actor", lambda h, s: dict(limited, platform_admin=False)):
             self.assertEqual(self.seed("lim")[0], 403)

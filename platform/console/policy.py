@@ -15,8 +15,9 @@ import datetime
 import fnmatch
 import re
 
-# action -> (access level, description, delegable). An organization admin holds every action inside their organization,
-# so everything is delegable; set a flag to False to reserve an action for platform administrators only.
+# action -> (access level, description, delegable). Privileged actions (all of a database's data, secrets, destroying,
+# resource ceilings) are NOT delegable: only a platform administrator may grant them, and an organization administrator
+# does not hold them. Everything else an organization administrator holds and may grant inside their organization.
 ACTIONS = {
     "environment:List":       ("List",       "See the environment in lists (name, status, branch)", True),
     "environment:View":       ("Read",       "Open its details: endpoints, image tag, commit, who deployed", True),
@@ -32,13 +33,13 @@ ACTIONS = {
     "variables:Write":        ("Write",      "Create, change and delete variables", True),
     "database:Create":        ("Write",      "Create declared databases", True),
     "database:Use":           ("Write",      "Point a variable at another environment's database", True),
-    "environment:Destroy":    ("Privileged", "Destroy the environment and its databases", True),
-    "database:Wipe":          ("Privileged", "Drop a database's data", True),
-    "database:Dump":          ("Privileged", "Download a copy of a database (all its data)", True),
-    "database:Restore":       ("Privileged", "Replace a database's data with an uploaded dump", True),
-    "database:RevealUrl":     ("Privileged", "Show a database's full connection URL", True),
-    "secrets:Reveal":         ("Privileged", "Show a secret variable's value", True),
-    "resources:Write":        ("Privileged", "Change CPU and memory limits", True),
+    "environment:Destroy":    ("Privileged", "Destroy the environment and its databases", False),
+    "database:Wipe":          ("Privileged", "Drop a database's data", False),
+    "database:Dump":          ("Privileged", "Download a copy of a database (all its data)", False),
+    "database:Restore":       ("Privileged", "Replace a database's data with an uploaded dump", False),
+    "database:RevealUrl":     ("Privileged", "Show a database's full connection URL", False),
+    "secrets:Reveal":         ("Privileged", "Show a secret variable's value", False),
+    "resources:Write":        ("Privileged", "Change CPU and memory limits", False),
 }
 LEVELS = ["List", "Read", "Write", "Privileged"]
 
@@ -221,9 +222,28 @@ def role_of(allowed):
     return ""
 
 
+NON_DELEGABLE = frozenset(a for a, (_, _, deleg) in ACTIONS.items() if not deleg)
+DELEGABLE = sorted(a for a in ACTIONS if a not in NON_DELEGABLE)
+
+
 def org_admin_statement(organization):
-    """An organization administrator may do everything inside their organization."""
-    return {"Effect": "Allow", "Action": ["*"], "Resource": [f"{organization}/*"]}
+    """An organization administrator may do everything delegable inside their organization."""
+    return {"Effect": "Allow", "Action": list(DELEGABLE), "Resource": [f"{organization}/*"]}
+
+
+def grants_non_delegable(statement):
+    """Does this Allow statement grant any action only a platform administrator may grant?"""
+    return statement.get("Effect") == "Allow" and any(
+        action_matches(p, a) for p in _listify(statement.get("Action")) for a in NON_DELEGABLE)
+
+
+def strip_non_delegable(statement):
+    """The statement as it may apply when it was NOT written by a platform administrator: an Allow keeps only the
+    delegable actions its patterns cover (None if nothing is left); a Deny is kept whole."""
+    if statement.get("Effect") != "Allow" or not grants_non_delegable(statement):
+        return statement
+    kept = [a for a in DELEGABLE if any(action_matches(p, a) for p in _listify(statement.get("Action")))]
+    return dict(statement, Action=kept) if kept else None
 
 
 def catalog():

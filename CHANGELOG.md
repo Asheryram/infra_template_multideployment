@@ -18,6 +18,7 @@ the `infra.yml` format. Anything that changes either is listed here. Breaking ch
 - `AGENTS.md` for this repo and `app-kit/AGENTS.md` for app repos.
 
 ### Changed
+- **Privileged actions are platform-admin only.** Organization admins no longer hold or grant `environment:Destroy`, `database:Wipe/Dump/Restore/RevealUrl`, `secrets:Reveal` or `resources:Write`. Policies saved by an organization admin that allowed them stop granting them; a platform admin re-saves any that should.
 - A preview deploy is refused when a variable points at any prod database on the shared Postgres.
 - Preview databases are cloned from the `infra db template` seed (this never worked before; see Fixed).
 

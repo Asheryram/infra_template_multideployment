@@ -1405,6 +1405,10 @@ class Handler(BaseHTTPRequestHandler):
                     grants = body.get("grants", [])
                     if not isinstance(grants, list):
                         return self.send(400, {"error": "grants must be a list"})
+                    for g in grants:                     # invitations never put anyone into a group holding Privileged actions
+                        gid = isinstance(g, dict) and g.get("group") and store.group_id_by_name(organization, g["group"])
+                        if gid and store.group_grants_privileged(gid):
+                            return self.send(400, {"error": f"group {g['group']!r} holds Privileged actions: a platform administrator adds people to it after they join"})
                     invitation = store.create_invitation(organization, email, actor["uid"], grants, member_role)
                     account = {"account": "skipped", "delivery": None}
                     if body.get("create_account", True) and kc_enabled():
@@ -1470,10 +1474,14 @@ class Handler(BaseHTTPRequestHandler):
                     if operation == "group-delete":
                         store.delete_group(gid)
                     elif operation == "group-member-add":
+                        if store.group_grants_privileged(gid) and not is_platform_admin(actor):
+                            return self.send(403, {"error": "this group holds Privileged actions: only a platform administrator may add people to it"})
                         store.add_group_member(gid, body.get("uid", ""))
                     elif operation == "group-member-remove":
                         store.remove_group_member(gid, body.get("uid", ""))
                     elif operation == "group-policy-attach":
+                        if store.policy_grants_privileged(body.get("policy", "")) and not is_platform_admin(actor):
+                            return self.send(403, {"error": "this policy grants Privileged actions: only a platform administrator may attach it"})
                         store.attach_group_policy(gid, body.get("policy", ""))
                     else:
                         store.detach_group_policy(gid, body.get("policy", ""))
@@ -1488,13 +1496,15 @@ class Handler(BaseHTTPRequestHandler):
                     if operation == "policy-save":
                         doc = policy_mod.validate_document(body.get("document"), organization, is_platform_admin(actor))
                         pid = store.save_policy(organization, body.get("name", ""), body.get("description", "") or "", doc,
-                                                actor["uid"], pid or None)
+                                                actor["uid"], pid or None, platform=is_platform_admin(actor))
                         self.audit(s, "policy:save", f"{organization} id={pid} name={body.get('name', '')} statements={len(doc['Statement'])}")
                         return self.send(200, {"ok": True, "id": pid})
                     if operation == "policy-delete":
                         store.delete_policy(pid)
                         self.audit(s, "policy:delete", f"{organization} id={pid}")
                     elif operation == "policy-attach":
+                        if store.policy_grants_privileged(pid) and not is_platform_admin(actor):
+                            return self.send(403, {"error": "this policy grants Privileged actions: only a platform administrator may attach it"})
                         store.attach_policy(pid, body.get("uid", ""))
                         self.audit(s, "policy:attach", f"{organization} id={pid} uid={body.get('uid', '')}")
                     else:
