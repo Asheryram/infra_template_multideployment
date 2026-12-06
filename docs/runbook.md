@@ -131,6 +131,11 @@ infra db restore shop prod "${BACKUP_DIR:-/srv/backups}/2026-10-07/shop_prod.dum
 infra restart shop prod
 ```
 
+Prove backups restore **before** you need them: `infra db restore-drill` (cron runs it on the 1st of every month) restores
+the newest backup of each prod database into a scratch database, compares it with the live one, drops it, and alerts on
+failure. With `RESTIC_REPOSITORY` set it drills the off-server snapshot, which is the copy you would really restore from.
+`infra host-check` alerts when the last drill failed or is more than 40 days old.
+
 ## Rebuild the server from scratch (disaster recovery)
 1. New VPS, point DNS at it.
 2. `git clone` this repo, copy the inventory, then run `bootstrap/install.sh`.

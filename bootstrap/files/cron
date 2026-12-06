@@ -7,3 +7,4 @@ MAILTO=""
 */10 * * * *  @DEPLOY_USER@  infra host-check >/dev/null 2>&1
 15 2 * * *    @DEPLOY_USER@  infra backup     >/dev/null 2>&1
 45 3 * * *    @DEPLOY_USER@  infra cleanup    >/dev/null 2>&1
+30 4 1 * *    @DEPLOY_USER@  infra db restore-drill >/dev/null 2>&1

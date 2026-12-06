@@ -38,6 +38,13 @@ if [[ -z $unhealthy ]]; then check unhealthy ok; else check unhealthy bad "unhea
 restarting=$(docker ps --filter "label=$MANAGED_LABEL" --filter status=restarting --format '{{.Names}}' | paste -sd, -)
 if [[ -z $restarting ]]; then check restarting ok; else check restarting bad "crash-looping containers: $restarting"; fi
 
+# The monthly restore drill (infra db restore-drill) must have run, and passed, in the last 40 days.
+drill=$STATE_DIR/restore-drill.env
+if [[ ! -f $drill ]]; then check drill bad "no restore drill has ever run — run 'infra db restore-drill'"
+elif [[ $(meta_get "$drill" DRILL_FAILED) != 0 ]]; then check drill bad "the last restore drill FAILED ($(meta_get "$drill" DRILL_AT)) — backups may not restore"
+elif (( $(date +%s) - $(date -d "$(meta_get "$drill" DRILL_AT)" +%s) > 40 * 86400 )); then check drill bad "last restore drill was $(meta_get "$drill" DRILL_AT), over 40 days ago"
+else check drill ok; fi
+
 if [[ -f /var/run/reboot-required ]]; then check reboot bad "reboot required after security updates"; else check reboot ok; fi
 
 log "checks done, $problems problem(s)"

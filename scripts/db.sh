@@ -16,6 +16,10 @@
 #   infra db restore  <app> <env> <dump-file> [--db <id>] [--i-really-mean-prod]   OVERWRITES that database's data
 #   infra db seed     <app> <target-env> --from <source-env> [--db <id>] [--allow-prod] [--yes]
 #                                                  copy one environment's data into another (streamed, no file)
+#   infra db restore-drill [--all]                  restore the newest backup of every prod database into a scratch
+#                                                  database, compare it with the live one, drop it; alerts on failure.
+#                                                  Uses the newest restic snapshot when RESTIC_REPOSITORY is set
+#                                                  (that is the copy you would really restore from). --all: staging too.
 #   infra db template <app> <dump-file> [--db <id>]  set the seed new previews are cloned from
 #   infra db drop-template <app> [--db <id>]
 #
@@ -244,6 +248,51 @@ case $action in
           --no-owner --role="$dst" --single-transaction --exit-on-error \
       || die "seed failed — $app/$env was left unchanged"
     log "seeded $app/$env ($DBID) from $app/$from — restart the app if it caches data: infra redeploy $app $env"
+    ;;
+
+  restore-drill)
+    classes='_prod_'; [[ ${1:-} == --all ]] && classes='_prod_|_staging_'
+    enable_file_log
+    work=$(mktemp -d); scratch="infra_drill_$$"
+    cleanup_drill() { rm -rf "$work"; psql_admin -c "DROP DATABASE IF EXISTS \"$scratch\" WITH (FORCE)" >/dev/null 2>&1 || true; }
+    trap cleanup_drill EXIT
+    if [[ -n ${RESTIC_REPOSITORY:-} ]]; then
+      export RESTIC_REPOSITORY RESTIC_PASSWORD
+      log "restoring the newest restic snapshot (tag $SERVER_NAME) into a temporary folder"
+      restic restore latest --tag "$SERVER_NAME" --target "$work" >/dev/null || { alert "restore drill FAILED: restic restore"; die "restic restore failed"; }
+      src=$(find "$work" -name globals.sql -printf '%h\n' | sort | tail -1)
+    else
+      warn "RESTIC_REPOSITORY not set — drilling the local copy only (it dies with this server)"
+      src=$(find "$BACKUP_DIR" -mindepth 1 -maxdepth 1 -type d -name '20*' | sort | tail -1)
+    fi
+    [[ -n $src && -d $src ]] || { alert "restore drill FAILED: no backup found"; die "no backup found"; }
+    log "drilling backup $(basename "$src")"
+    ok=0 bad=0 n=0
+    tables_of() { PGDB=$1 sql_scalar "SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema')"; }
+    rows_of()   { PGDB=$1 sql_scalar "SELECT coalesce(sum(n_live_tup),0) FROM pg_stat_user_tables"; }
+    for dump in "$src"/*.dump; do
+      db=$(basename "$dump" .dump)
+      [[ $db =~ $classes ]] || continue
+      n=$((n + 1))
+      psql_admin -c "DROP DATABASE IF EXISTS \"$scratch\" WITH (FORCE)" >/dev/null 2>&1
+      psql_admin -c "CREATE DATABASE \"$scratch\"" >/dev/null
+      if ! docker exec -i "$PG_CONTAINER" pg_restore -U postgres -d "$scratch" --no-owner --no-privileges --exit-on-error < "$dump" 2>"$work/err"; then
+        bad=$((bad + 1)); warn "$db: restore FAILED: $(tail -1 "$work/err")"; continue
+      fi
+      PGDB=$scratch psql_admin -c "ANALYZE" >/dev/null
+      t=$(tables_of "$scratch"); r=$(rows_of "$scratch")
+      if (( t == 0 )); then bad=$((bad + 1)); warn "$db: restored, but it has no tables"; continue; fi
+      if db_exists "$db"; then
+        lt=$(tables_of "$db")
+        [[ $lt == "$t" ]] || warn "$db: $t tables in the backup, $lt live (schema changed since the backup?)"
+      fi
+      ok=$((ok + 1)); log "$db: OK ($t tables, ~$r rows)"
+    done
+    mkdir -p "$STATE_DIR"
+    printf 'DRILL_AT=%s\nDRILL_BACKUP=%s\nDRILL_OK=%s\nDRILL_FAILED=%s\n' "$(date -u +%FT%TZ)" "$(basename "$src")" "$ok" "$bad" > "$STATE_DIR/restore-drill.env"
+    (( n )) || { warn "no prod databases in that backup — nothing to drill"; exit 0; }
+    if (( bad )); then alert "restore drill FAILED for $bad of $n database(s) from backup $(basename "$src")"; die "restore drill FAILED ($bad of $n)"; fi
+    log "restore drill OK: $ok database(s) from backup $(basename "$src")"
     ;;
 
   template)
