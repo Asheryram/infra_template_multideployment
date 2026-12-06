@@ -1,0 +1,145 @@
+# Reusable: deploy or destroy one environment through the HOSTED CONTROL PLANE (SaaS mode).
+# No secrets: the repo proves who it is with GitHub's own OIDC token, and the control plane only accepts it for the
+# project registered with this exact repository. Set two Actions *variables* (Settings → Secrets and variables →
+# Actions → Variables): INFRA_CONTROL_PLANE (https://…) and INFRA_PROJECT_ID (from the dashboard).
+name: deploy-saas
+
+on:
+  workflow_call:
+    inputs:
+      action:
+        type: string
+        default: deploy
+      env-name:
+        type: string
+        required: true
+      tag:
+        type: string
+        default: ""
+      branch:
+        type: string
+        default: ""
+      manifest-dir:
+        type: string
+        default: .infradeploy
+    outputs:
+      url:
+        value: ${{ jobs.deploy.outputs.url }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    concurrency:
+      group: infra-${{ github.repository }}-${{ inputs.manifest-dir }}-${{ inputs.env-name }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write          # lets the job ask GitHub for a token that says "this is <owner/repo>"
+      pull-requests: write
+    outputs:
+      url: ${{ steps.send.outputs.url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          sparse-checkout: ${{ inputs.manifest-dir }}
+
+      - id: send
+        env:
+          CP: ${{ vars.INFRA_CONTROL_PLANE }}
+          PROJECT: ${{ vars.INFRA_PROJECT_ID }}
+          ACTION: ${{ inputs.action }}
+          ENV_NAME: ${{ inputs.env-name }}
+          TAG: ${{ inputs.tag }}
+          BRANCH: ${{ inputs.branch || github.head_ref || github.ref_name }}
+          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+          MANIFEST_DIR: ${{ inputs.manifest-dir }}
+        run: |
+          set -euo pipefail
+          [[ $CP == https://* && -n $PROJECT ]] || { echo "::error::set the INFRA_CONTROL_PLANE and INFRA_PROJECT_ID repository variables"; exit 1; }
+          CP=${CP%/}
+          redact() { sed -E 's#(postgres(ql)?|redis|amqp|mysql)://[^@/[:space:]]+@#\1://***@#g;
+                             s#([A-Za-z0-9_]*(SECRET|TOKEN|PASSWORD|PASSWD|KEY|CREDENTIALS?)[A-Za-z0-9_]*[=:][[:space:]]*)[^[:space:]]+#\1***#Ig'; }
+          failed() { printf '%s\n' "$1" > failure.txt; [[ -n ${2:-} ]] && printf '%s\n' "$2" | redact | tail -n 40 >> failure.txt
+                     echo "status=failed" >> "$GITHUB_OUTPUT"; echo "::error::$1"; exit 1; }
+          token() {   # a fresh OIDC token each call: they expire after a few minutes
+            curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$CP" | jq -r .value
+          }
+          app=$(awk '/^name:/ {print $2; exit}' "$MANIFEST_DIR/infra.yml" | tr -d "\"'")
+          echo "app=$app" >> "$GITHUB_OUTPUT"
+          bundle=""
+          [[ $ACTION != deploy ]] || bundle=$(tar -C "$MANIFEST_DIR" -czf - . | base64 -w0)
+          jq -n --arg project "$PROJECT" --arg action "$ACTION" --arg env "$ENV_NAME" --arg tag "$TAG" \
+                --arg branch "$BRANCH" --arg commit "$COMMIT" --arg bundle "$bundle" \
+                '{project:$project, action:$action, env:$env, tag:$tag, branch:$branch, commit:$commit, bundle:$bundle}' > req.json
+          code=$(curl -sS -o resp.json -w '%{http_code}' -X POST "$CP/api/v1/deploy" \
+                   -H "Authorization: Bearer $(token)" -H 'Content-Type: application/json' --data-binary @req.json)
+          [[ $code == 202 ]] || failed "The control plane rejected the request (HTTP $code)." "$(cat resp.json)"
+          job=$(jq -r .job resp.json); echo "job $job queued"
+          for _ in $(seq 1 180); do
+            sleep 5
+            curl -fsS -o status.json "$CP/api/v1/jobs/$job" -H "Authorization: Bearer $(token)" || continue
+            case $(jq -r .status status.json) in
+              queued)  echo "waiting for the server's agent…" ;;
+              running) echo "running…" ;;
+              succeeded)
+                echo "status=succeeded" >> "$GITHUB_OUTPUT"
+                jq -r .output status.json | redact | tail -n 20
+                for k in url urls; do echo "$k=$(jq -r ".$k // empty" status.json)" >> "$GITHUB_OUTPUT"; done
+                chk=$(jq -r .output status.json | grep -oE 'post-deploy check (passed|failed)' | tail -1 | awk '{print $3}' || true)
+                echo "check=${chk:-}" >> "$GITHUB_OUTPUT"
+                if [[ $chk == failed ]]; then jq -r .output status.json | redact | tail -n 40 > check.txt; echo "::error::the post-deploy check failed"; exit 1; fi
+                exit 0 ;;
+              failed) failed "$ACTION of $app/$ENV_NAME failed on the server." "$(jq -r .output status.json)" ;;
+            esac
+          done
+          failed "Timed out after 15 minutes; is the server's agent running? (dashboard → Servers → Last seen)"
+
+      - name: Comment on the PR
+        if: always() && github.event_name == 'pull_request' && steps.send.outputs.app != ''
+        uses: actions/github-script@v7
+        env:
+          ACTION: ${{ inputs.action }}
+          APP: ${{ steps.send.outputs.app }}
+          URL: ${{ steps.send.outputs.url }}
+          URLS: ${{ steps.send.outputs.urls }}
+          TAG: ${{ inputs.tag }}
+          STATUS: ${{ steps.send.outputs.status || 'failed' }}
+          CHECK: ${{ steps.send.outputs.check }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        with:
+          script: |
+            const fs = require('fs');
+            const { ACTION, APP, URL, URLS, TAG, STATUS, RUN_URL, CHECK } = process.env;
+            const rows = (URLS || URL).split(/\s+/).filter(Boolean)
+              .map(p => p.includes('=') ? p.split('=') : ['app', p])
+              .map(([svc, u]) => `| ${svc} | ${u.replace(/^[a-z-]+=/, '')} |`);
+            const marker = `<!-- infra-preview:${APP} -->`;
+            let body;
+            if (STATUS !== 'succeeded') {
+              // What an agent (or a person) needs to fix the PR: the reason, the variables that block the deploy,
+              // the databases still waiting, and the redacted end of the server output.
+              const out = fs.existsSync('failure.txt') ? fs.readFileSync('failure.txt', 'utf8') : 'No output (the job stopped before reaching the platform).';
+              const [reason, ...rest] = out.trim().split('\n');
+              const missing = (out.match(/missing required variables: ([^\n]+)/) || [])[1];
+              const pending = (out.match(/databases declared but not created yet: ([^\n(]+)/) || [])[1];
+              body = [marker, `### ${ACTION === 'destroy' ? 'Preview removal failed' : 'Preview failed'}: \`${APP}\``, '', `**${reason}**`, '',
+                missing ? `- Missing variables (set them in the console or \`.infradeploy/env/\`): \`${missing.trim()}\`` : null,
+                pending ? `- Databases not created yet: \`${pending.trim()}\` (add \`auto_create: [preview]\` or create them in the console)` : null,
+                `- Image tag: \`${TAG}\` · [workflow run](${RUN_URL})`, '',
+                rest.length ? '<details open><summary>Server output (last 40 lines, secrets redacted)</summary>\n\n```\n' + rest.join('\n') + '\n```\n</details>' : null,
+                '', '_This comment is updated on every push._'].filter(l => l !== null).join('\n');
+            } else body = ACTION === 'destroy'
+              ? `${marker}\n### Preview removed: \`${APP}\`\n_The environment, its database and its PR-only variables were deleted._`
+              : [marker, `### Preview ready: \`${APP}\``, '| | |', '|---|---|', ...rows,
+                 `| Image tag | \`${TAG}\` |`, CHECK ? `| Post-deploy check | ${CHECK === 'passed' ? 'passed' : '**failed**'} |` : '', '',
+                 CHECK === 'failed' && fs.existsSync('check.txt')
+                   ? '\n<details open><summary>Check output (last 40 lines, secrets redacted)</summary>\n\n```\n' + fs.readFileSync('check.txt', 'utf8') + '\n```\n</details>\n' : '',
+                 '_Updated on every push. Removed automatically when the PR closes._']
+                .filter(Boolean).join('\n');
+            const { owner, repo } = context.repo, issue_number = context.issue.number;
+            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number });
+            const mine = comments.find(c => c.body && c.body.includes(marker));
+            if (mine) await github.rest.issues.updateComment({ owner, repo, comment_id: mine.id, body });
+            else if (ACTION !== 'destroy') await github.rest.issues.createComment({ owner, repo, issue_number, body });

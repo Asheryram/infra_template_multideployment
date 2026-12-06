@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+echo "fake infra: $*" >> ${E2E_DIR}/cli-calls
+if [[ $1 == deploy ]]; then
+  env=""; while (( $# )); do [[ $1 == --env ]] && env=$2; [[ $1 == --manifest ]] && ls "$2" >> ${E2E_DIR}/cli-calls; shift; done
+  echo "building… JWT_SECRET=topsecret"; sleep 1
+  mkdir -p ${E2E_DIR}/srv/shop/$env; printf "URL='https://shop-%s.example.test'\nURLS='web=https://shop-%s.example.test'\n" $env $env > ${E2E_DIR}/srv/shop/$env/meta.env
+  echo "OK shop/$env is live"
+fi
