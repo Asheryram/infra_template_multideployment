@@ -36,12 +36,12 @@ jobs:
           bash local/test-preview-containment.sh
       - name: Console unit tests
         run: |
+          python3 local/test_console_access.py
           python3 local/test_console_db_transfer.py
           python3 local/test_console_injected_dbs.py
+          python3 local/test_policy.py
       - name: Property tests (links and manifests)
         run: python3 local/fuzz_test.py
-      # local/test_console_access.py is not run: it imports require_project_role, which the policy rewrite removed.
-      # Rewriting it against require_action is PLAN item C5.
 
   compose:
     runs-on: ubuntu-latest

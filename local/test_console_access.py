@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.join(ROOT, "platform", "console"))
 os.environ.setdefault("INFRA_ROOT", ROOT)
 
 from access import AccessStore  # noqa: E402
-from console import Handler, may_change_org_member_role, require_project_role  # noqa: E402
+from console import Handler, may_change_org_member_role, require_action  # noqa: E402
 from unittest.mock import patch  # noqa: E402
 
 
@@ -75,16 +75,21 @@ class AccessStoreTests(unittest.TestCase):
             self.store.identity_uid("unknown@example.test")
 
     def test_role_hierarchy_is_enforced_by_shared_policy(self):
+        # Project roles compile into the same policy engine every console endpoint checks with require_action.
+        settings = {"deploy_root": self.temp.name}
         self.store.grant_project("shop-api", self.sage_user["uid"], "viewer")
         actor = {"uid": self.sage_user["uid"], "platform_admin": False}
-        self.assertEqual(require_project_role(actor, self.store, "shop-api"), "viewer")
+        require_action(actor, self.store, settings, "shop-api", "develop", "environment:View")
         with self.assertRaises(PermissionError):
-            require_project_role(actor, self.store, "shop-api", "operator")
+            require_action(actor, self.store, settings, "shop-api", "develop", "environment:Redeploy")
+        with self.assertRaises(LookupError):          # not even listable: its existence is not revealed
+            require_action(actor, self.store, settings, "shop-web", "develop", "environment:View")
         self.store.grant_project("shop-api", self.sage_user["uid"], "operator")
-        self.assertEqual(require_project_role(actor, self.store, "shop-api", "operator"), "operator")
+        require_action(actor, self.store, settings, "shop-api", "develop", "environment:Redeploy")
+        with self.assertRaises(PermissionError):      # operator is not maintainer
+            require_action(actor, self.store, settings, "shop-api", "develop", "variables:Write")
         admin = {"uid": "admin", "platform_admin": True}
-        self.assertEqual(require_project_role(admin, self.store, "income-api", "maintainer"),
-                         "platform_admin")
+        require_action(admin, self.store, settings, "income-api", "prod", "database:Restore")
 
     def test_keycloak_identity_uses_stable_provider_scoped_uid_and_admin_group(self):
         handler = type("FakeHandler", (), {})()
