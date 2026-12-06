@@ -67,6 +67,11 @@ jobs:
           COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
+          # On failure, failure.txt holds what the PR comment shows: redacted, last 40 lines of server output.
+          redact() { sed -E 's#(postgres(ql)?|redis|amqp|mysql)://[^@/[:space:]]+@#\1://***@#g;
+                             s#([A-Za-z0-9_]*(SECRET|TOKEN|PASSWORD|PASSWD|KEY|CREDENTIALS?)[A-Za-z0-9_]*[=:][[:space:]]*)[^[:space:]]+#\1***#Ig'; }
+          failed() { printf '%s\n' "$1" > failure.txt; [[ -n ${2:-} ]] && printf '%s\n' "$2" | redact | tail -n 40 >> failure.txt
+                     echo "status=failed" >> "$GITHUB_OUTPUT"; echo "::error::$1"; exit 1; }
           URL=${URL%/}; [[ $URL == */webhook ]] || URL="$URL/webhook"
           app=$(sed -nE "s/^name:[[:space:]]*['\"]?([a-z0-9-]+).*/\1/p" "$DIR/infra.yml" | head -1)
           echo "app=$app" >> "$GITHUB_OUTPUT"
@@ -83,7 +88,7 @@ jobs:
           code=$(curl -sS -o resp.json -w '%{http_code}' -X POST "$URL" -H 'Content-Type: application/json' \
             -H "X-Infra-Project: $app" -H "X-Infra-Timestamp: $ts" -H "X-Infra-Signature: sha256=$(sign "$ts" body.json)" \
             --data-binary @body.json)
-          if [[ $code != 202 ]]; then echo "::error::platform rejected the request: HTTP $code $(cat resp.json)"; exit 1; fi
+          if [[ $code != 202 ]]; then failed "The platform rejected the request (HTTP $code)." "$(cat resp.json)"; fi
           job=$(jq -r .job resp.json); echo "accepted as job $job"
 
           for _ in $(seq 1 300); do
@@ -93,20 +98,23 @@ jobs:
               -H "X-Infra-Timestamp: $ts" -H "X-Infra-Signature: sha256=$(sign "$ts" jobid)" || continue
             case $(jq -r '.status // empty' status.json) in
               succeeded)
-                jq -r '.output' status.json | tail -n 20
+                echo "status=succeeded" >> "$GITHUB_OUTPUT"
+                jq -r '.output' status.json | redact | tail -n 20
                 for k in url urls; do echo "$k=$(jq -r ".$k // empty" status.json)" >> "$GITHUB_OUTPUT"; done
                 exit 0 ;;
               failed)
-                jq -r '.output' status.json
-                echo "::error::$ACTION of $app/$ENV_NAME failed on the server (see output above)"; exit 1 ;;
+                jq -r '.output' status.json | redact
+                failed "$ACTION of $app/$ENV_NAME failed on the server." "$(jq -r '.output' status.json)" ;;
             esac
           done
-          echo "::error::timed out waiting for job $job"; exit 1
+          failed "Timed out after 15 minutes waiting for job $job; it may still finish (see the console)."
 
       - name: Comment on the PR
-        if: github.event_name == 'pull_request'
+        if: always() && github.event_name == 'pull_request' && steps.send.outputs.app != ''
         uses: actions/github-script@v7
         env:
+          STATUS: ${{ steps.send.outputs.status || 'failed' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           ACTION: ${{ inputs.action }}
           APP: ${{ steps.send.outputs.app }}
           URL: ${{ steps.send.outputs.url }}
@@ -114,12 +122,27 @@ jobs:
           TAG: ${{ inputs.tag }}
         with:
           script: |
-            const { ACTION, APP, URL, URLS, TAG } = process.env;
+            const fs = require('fs');
+            const { ACTION, APP, URL, URLS, TAG, STATUS, RUN_URL } = process.env;
             const rows = (URLS || URL).split(/\s+/).filter(Boolean)
               .map(p => p.includes('=') ? p.split('=') : ['app', p])
               .map(([svc, u]) => `| ${svc} | ${u.replace(/^[a-z-]+=/, '')} |`);
             const marker = `<!-- infra-preview:${APP} -->`;
-            const body = ACTION === 'destroy'
+            let body;
+            if (STATUS !== 'succeeded') {
+              // What an agent (or a person) needs to fix the PR: the reason, the variables that block the deploy,
+              // the databases still waiting, and the redacted end of the server output.
+              const out = fs.existsSync('failure.txt') ? fs.readFileSync('failure.txt', 'utf8') : 'No output (the job stopped before reaching the platform).';
+              const [reason, ...rest] = out.trim().split('\n');
+              const missing = (out.match(/missing required variables: ([^\n]+)/) || [])[1];
+              const pending = (out.match(/databases declared but not created yet: ([^\n(]+)/) || [])[1];
+              body = [marker, `### ${ACTION === 'destroy' ? 'Preview removal failed' : 'Preview failed'}: \`${APP}\``, '', `**${reason}**`, '',
+                missing ? `- Missing variables (set them in the console or \`.infradeploy/env/\`): \`${missing.trim()}\`` : null,
+                pending ? `- Databases not created yet: \`${pending.trim()}\` (add \`auto_create: [preview]\` or create them in the console)` : null,
+                `- Image tag: \`${TAG}\` · [workflow run](${RUN_URL})`, '',
+                rest.length ? '<details open><summary>Server output (last 40 lines, secrets redacted)</summary>\n\n```\n' + rest.join('\n') + '\n```\n</details>' : null,
+                '', '_This comment is updated on every push._'].filter(l => l !== null).join('\n');
+            } else body = ACTION === 'destroy'
               ? `${marker}\n### Preview removed: \`${APP}\`\n_The environment, its database and its PR-only variables were deleted._`
               : [marker, `### Preview ready: \`${APP}\``, '| | |', '|---|---|', ...rows,
                  `| Image tag | \`${TAG}\` |`, '', '_Updated on every push. Removed automatically when the PR closes._']
