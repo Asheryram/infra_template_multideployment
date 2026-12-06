@@ -17,3 +17,10 @@ button.quiet { background: transparent; color: var(--accent); padding: 0; }
 .status-succeeded { color: var(--good); } .status-failed { color: var(--bad); } .muted { color: var(--muted); }
 .notice { border-left: 3px solid var(--accent); padding: 8px 12px; background: #f2f5fc; margin-top: 12px; border-radius: 4px; }
 .error { color: var(--bad); font-size: 14px; }
+header.top { display: flex; align-items: center; gap: 20px; padding-bottom: 14px; margin-bottom: 24px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+header.top nav { display: flex; gap: 14px; flex: 1; } header.top nav a { color: var(--ink); text-decoration: none; font-weight: 500; }
+header.top form { margin-left: auto; font-size: 14px; }
+.switcher { position: relative; } .switcher summary { cursor: pointer; font-weight: 600; list-style: none; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.switcher summary::after { content: " ▾"; color: var(--muted); }
+.switcher ul { position: absolute; z-index: 5; margin: 6px 0 0; padding: 6px 0; list-style: none; background: #fff; border: 1px solid var(--line); border-radius: 8px; min-width: 260px; box-shadow: 0 6px 24px rgba(0,0,0,.08); }
+.switcher li { padding: 6px 12px; display: flex; justify-content: space-between; gap: 10px; } .switcher li a { color: var(--ink); text-decoration: none; }

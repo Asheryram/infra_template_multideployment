@@ -3,7 +3,7 @@ import { sha256, sameHash } from "./secrets";
 
 export const STALE_MINUTES = 30;   // a job running longer than this with no report is failed (agent died mid-job)
 
-export type Server = { id: string; name: string; owner_id: string };
+export type Server = { id: string; name: string; org_id: string };
 
 /** Agent bearer key → its server, or null. Also records that the agent was seen. */
 export async function agentServer(authorization: string | null, version = ""): Promise<Server | null> {
@@ -11,7 +11,7 @@ export async function agentServer(authorization: string | null, version = ""): P
   if (!key) return null;
   const h = sha256(key);
   const rows = await q<Server & { agent_key_hash: string }>(
-    "UPDATE servers SET last_seen_at = now(), agent_version = COALESCE(NULLIF($2, ''), agent_version) WHERE agent_key_hash = $1 RETURNING id, name, owner_id, agent_key_hash",
+    "UPDATE servers SET last_seen_at = now(), agent_version = COALESCE(NULLIF($2, ''), agent_version) WHERE agent_key_hash = $1 RETURNING id, name, org_id, agent_key_hash",
     [h, version.slice(0, 40)]);
   return rows[0] && sameHash(rows[0].agent_key_hash, h) ? rows[0] : null;
 }

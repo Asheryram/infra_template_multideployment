@@ -9,6 +9,6 @@ export async function q<T extends pg.QueryResultRow = pg.QueryResultRow>(text: s
   return (await pool.query<T>(text, params)).rows;
 }
 
-export async function audit(actor: string, action: string, detail = "") {
-  await q("INSERT INTO audit (actor, action, detail) VALUES ($1, $2, $3)", [actor, action, detail.slice(0, 1000)]);
+export async function audit(actor: string, action: string, detail = "", orgId: string | null = null) {
+  await q("INSERT INTO audit (actor, action, detail, org_id) VALUES ($1, $2, $3, $4)", [actor, action, detail.slice(0, 1000), orgId]);
 }

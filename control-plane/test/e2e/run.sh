@@ -17,9 +17,11 @@ for _ in $(seq 1 90); do curl -s -o /dev/null http://localhost:3100/ && break; s
 CP=http://localhost:3100; pass=0; fail=0; ok(){ echo "PASS $1"; pass=$((pass+1)); }; bad(){ echo "FAIL $1"; fail=$((fail+1)); }
 TOKEN="ie_$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"; TH=$(printf %s "$TOKEN" | sha256sum | cut -d' ' -f1)
 $P -c "INSERT INTO users (github_id, login) VALUES (1,'ash')"
-SID=$($P -c "INSERT INTO servers (owner_id, name) VALUES ((SELECT id FROM users WHERE login='ash'),'vps-1') RETURNING id" | head -1)
+OID=$($P -c "INSERT INTO organizations (slug, name) VALUES ('acme-1','Acme') RETURNING id" | head -1)
+$P -c "INSERT INTO memberships (org_id, user_id, role) VALUES ('$OID', (SELECT id FROM users WHERE login='ash'), 'owner')"
+SID=$($P -c "INSERT INTO servers (org_id, name) VALUES ('$OID','vps-1') RETURNING id" | head -1)
 $P -c "INSERT INTO enroll_tokens VALUES ('$TH', '$SID', now() + interval '1 hour')"
-PID=$($P -c "INSERT INTO projects (owner_id, server_id, app, repo) VALUES ((SELECT id FROM users WHERE login='ash'),'$SID','shop','acme/shop') RETURNING id" | head -1)
+PID=$($P -c "INSERT INTO projects (org_id, server_id, app, repo) VALUES ('$OID','$SID','shop','acme/shop') RETURNING id" | head -1)
 cd "$E2E_DIR"; mkdir -p state srv
 INFRA_CONTROL_PLANE=$CP INFRA_ALLOW_HTTP=1 INFRA_ENROLL_TOKEN=$TOKEN INFRA_AGENT_KEY_FILE=$E2E_DIR/agent.key INFRA_CLI=$HERE/fake-infra INFRA_STATE_DIR=$E2E_DIR/state DEPLOY_ROOT=$E2E_DIR/srv nohup python3 "$AGENT" > agent.log 2>&1 &
 sleep 3; [[ -s agent.key && $(stat -c %a agent.key) == 600 ]] && ok "agent enrolled, key stored mode 600" || bad "enrollment"

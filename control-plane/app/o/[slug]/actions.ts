@@ -1,0 +1,143 @@
+"use server";
+import { redirect } from "next/navigation";
+import { revalidatePath } from "next/cache";
+import { currentUser } from "@/auth";
+import { audit, q } from "@/lib/db";
+import { CAN, Denied, createInvite, createOrg, orgFor, removeMember, setRole, type Role } from "@/lib/orgs";
+import { NAME, REPO } from "@/lib/rules";
+import { newToken, sha256 } from "@/lib/secrets";
+
+export type Result = { ok?: boolean; error?: string; command?: string; projectId?: string; link?: string } | null;
+
+async function me() {
+  const u = await currentUser();
+  if (!u) throw new Error("signed out");
+  return u;
+}
+/** Turns a refusal into a message for the form instead of an error page. */
+async function guarded(fn: () => Promise<Result>): Promise<Result> {
+  try { return await fn(); } catch (e) { if (e instanceof Denied) return { error: e.message }; throw e; }
+}
+const field = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
+
+function enrollCommand(token: string) {
+  const url = process.env.PUBLIC_URL ?? "https://YOUR-CONTROL-PLANE";
+  return `docker run -d --name infra-agent --restart unless-stopped \\
+  -e INFRA_CONTROL_PLANE=${url} -e INFRA_ENROLL_TOKEN=${token} \\
+  -v /var/run/docker.sock:/var/run/docker.sock \\
+  -v /etc/infra:/etc/infra -v /srv/deployments:/srv/deployments \\
+  -v /var/lib/infra:/var/lib/infra -v /var/log/infra:/var/log/infra \\
+  ghcr.io/asheryram/infra-agent:1`;
+}
+async function issueToken(serverId: string) {
+  const token = newToken("ie");
+  await q("INSERT INTO enroll_tokens (token_hash, server_id, expires_at) VALUES ($1, $2, now() + interval '1 hour')", [sha256(token), serverId]);
+  return token;
+}
+
+export async function newOrg(_: Result, f: FormData): Promise<Result> {
+  const u = await me();
+  let slug = "";
+  const r = await guarded(async () => {
+    const o = await createOrg(u.id, field(f, "name"));
+    await audit(`user:${u.login}`, "org:create", field(f, "name"), o.id);
+    slug = o.slug; return { ok: true };
+  });
+  if (slug) redirect(`/o/${slug}`);
+  return r;
+}
+
+export async function addServer(_: Result, f: FormData): Promise<Result> {
+  const u = await me();
+  return guarded(async () => {
+    const o = await orgFor(u.id, field(f, "org"), CAN.manageServers);
+    const name = field(f, "name");
+    if (!NAME.test(name)) return { error: "name: lowercase letters, digits and dashes" };
+    const rows = await q<{ id: string }>("INSERT INTO servers (org_id, created_by, name) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING RETURNING id", [o.id, u.id, name]);
+    if (!rows[0]) return { error: `this organization already has a server called ${name}` };
+    const token = await issueToken(rows[0].id);
+    await audit(`user:${u.login}`, "server:add", name, o.id);
+    revalidatePath(`/o/${o.slug}`);
+    return { ok: true, command: enrollCommand(token) };
+  });
+}
+
+/** A new one-time token for an existing server (e.g. reinstalled). The old agent key stops working on enrollment. */
+export async function reenrollServer(_: Result, f: FormData): Promise<Result> {
+  const u = await me();
+  return guarded(async () => {
+    const o = await orgFor(u.id, field(f, "org"), CAN.manageServers);
+    const [s] = await q<{ id: string; name: string }>("SELECT id, name FROM servers WHERE id = $1 AND org_id = $2", [field(f, "server"), o.id]);
+    if (!s) return { error: "no such server" };
+    const token = await issueToken(s.id);
+    await audit(`user:${u.login}`, "server:reenroll", s.name, o.id);
+    return { ok: true, command: enrollCommand(token) };
+  });
+}
+
+export async function addProject(_: Result, f: FormData): Promise<Result> {
+  const u = await me();
+  return guarded(async () => {
+    const o = await orgFor(u.id, field(f, "org"), CAN.manageProjects);
+    const app = field(f, "app"), repo = field(f, "repo"), prodBranch = field(f, "prod_branch") || "main";
+    if (!NAME.test(app)) return { error: "app: the name in infra.yml (lowercase letters, digits, dashes)" };
+    if (!REPO.test(repo)) return { error: "repo: owner/name" };
+    if (!/^[A-Za-z0-9._/-]{1,200}$/.test(prodBranch)) return { error: "bad production branch" };
+    const [s] = await q<{ id: string }>("SELECT id FROM servers WHERE id = $1 AND org_id = $2", [field(f, "server"), o.id]);
+    if (!s) return { error: "choose one of this organization's servers" };
+    const rows = await q<{ id: string }>(
+      "INSERT INTO projects (org_id, created_by, server_id, app, repo, prod_branch) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING RETURNING id",
+      [o.id, u.id, s.id, app, repo, prodBranch]);
+    if (!rows[0]) return { error: `that server already has an app called ${app}` };
+    await audit(`user:${u.login}`, "project:add", `${app} ${repo}`, o.id);
+    revalidatePath(`/o/${o.slug}`);
+    return { ok: true, projectId: rows[0].id };
+  });
+}
+
+export async function removeProject(f: FormData) {
+  const u = await me();
+  const o = await orgFor(u.id, field(f, "org"), CAN.manageProjects);
+  const rows = await q<{ app: string }>("DELETE FROM projects WHERE id = $1 AND org_id = $2 RETURNING app", [field(f, "project"), o.id]);
+  if (rows[0]) await audit(`user:${u.login}`, "project:remove", rows[0].app, o.id);
+  revalidatePath(`/o/${o.slug}`);
+}
+
+export async function invite(_: Result, f: FormData): Promise<Result> {
+  const u = await me();
+  return guarded(async () => {
+    const slug = field(f, "org"), role = field(f, "role") as Role;
+    const token = await createInvite(u.id, slug, role);
+    const o = await orgFor(u.id, slug);
+    await audit(`user:${u.login}`, "member:invite", role, o.id);
+    return { ok: true, link: `${process.env.PUBLIC_URL ?? ""}/invite/${token}` };
+  });
+}
+
+export async function changeRole(_: Result, f: FormData): Promise<Result> {
+  const u = await me();
+  return guarded(async () => {
+    const slug = field(f, "org");
+    await setRole(u.id, slug, field(f, "user"), field(f, "role") as Role);
+    const o = await orgFor(u.id, slug);
+    await audit(`user:${u.login}`, "member:role", `${field(f, "user")} → ${field(f, "role")}`, o.id);
+    revalidatePath(`/o/${slug}/members`);
+    return { ok: true };
+  });
+}
+
+export async function remove(_: Result, f: FormData): Promise<Result> {
+  const u = await me();
+  let left = false;
+  const r = await guarded(async () => {
+    const slug = field(f, "org"), target = field(f, "user");
+    const o = await orgFor(u.id, slug);
+    await removeMember(u.id, slug, target);
+    await audit(`user:${u.login}`, String(target) === String(u.id) ? "member:leave" : "member:remove", target, o.id);
+    left = String(target) === String(u.id);
+    revalidatePath(`/o/${slug}/members`);
+    return { ok: true };
+  });
+  if (left) redirect("/dashboard");
+  return r;
+}

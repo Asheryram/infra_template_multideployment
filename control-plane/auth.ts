@@ -1,6 +1,7 @@
 import NextAuth from "next-auth";
 import GitHub from "next-auth/providers/github";
 import { q } from "@/lib/db";
+import { ensurePersonalOrg } from "@/lib/orgs";
 
 // Sign in with GitHub (AUTH_GITHUB_ID / AUTH_GITHUB_SECRET / AUTH_SECRET). Only the public profile is requested:
 // the control plane never needs access to anyone's code. Repos prove who they are with OIDC at deploy time.
@@ -9,9 +10,10 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   callbacks: {
     async signIn({ profile }) {
       if (!profile?.id || !profile.login) return false;
-      await q(`INSERT INTO users (github_id, login, name) VALUES ($1, $2, $3)
-               ON CONFLICT (github_id) DO UPDATE SET login = EXCLUDED.login, name = EXCLUDED.name`,
+      const [u] = await q<{ id: string }>(`INSERT INTO users (github_id, login, name) VALUES ($1, $2, $3)
+               ON CONFLICT (github_id) DO UPDATE SET login = EXCLUDED.login, name = EXCLUDED.name RETURNING id`,
         [profile.id, profile.login, profile.name ?? null]);
+      await ensurePersonalOrg(u.id, String(profile.login));   // everyone starts with a personal organization
       return true;
     },
     async jwt({ token, profile }) {
