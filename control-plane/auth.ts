@@ -6,7 +6,9 @@ import { ensurePersonalOrg } from "@/lib/orgs";
 // Sign in with GitHub (AUTH_GITHUB_ID / AUTH_GITHUB_SECRET / AUTH_SECRET). Only the public profile is requested:
 // the control plane never needs access to anyone's code. Repos prove who they are with OIDC at deploy time.
 export const { handlers, auth, signIn, signOut } = NextAuth({
-  providers: [GitHub({ authorization: { params: { scope: "read:user" } } })],
+  // GitHub now returns an `iss` parameter on the OAuth callback (RFC 9207). Without the real issuer configured, the
+  // library compares it with a placeholder and rejects every login ("unexpected iss").
+  providers: [GitHub({ issuer: "https://github.com/login/oauth", authorization: { params: { scope: "read:user" } } })],
   callbacks: {
     async signIn({ profile }) {
       if (!profile?.id || !profile.login) return false;
