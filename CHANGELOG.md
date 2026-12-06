@@ -6,6 +6,10 @@ the `infra.yml` format. Anything that changes either is listed here. Breaking ch
 
 ## Unreleased
 
+## v1.0.0 — 2026-12-06
+
+First versioned release. App repos pin the reusable workflows to `@v1`.
+
 ### Added
 - `infra.yml`: `auto_create: [preview|develop|staging]` per database. Previews get their database on first deploy.
 - `infra.yml`: `check:` runs a command against the live services after a deploy and reports it on the PR.

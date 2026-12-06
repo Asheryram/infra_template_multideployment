@@ -101,7 +101,7 @@ jobs:
     permissions:
       contents: read
       packages: write
-    uses: YOUR_ORG/infra/.github/workflows/build-image.yml@main
+    uses: YOUR_ORG/infra/.github/workflows/build-image.yml@v1
     with:
       service: ${{ matrix.service }}
       image: ${{ matrix.image }}
@@ -123,7 +123,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-    uses: YOUR_ORG/infra/.github/workflows/deploy-webhook.yml@main
+    uses: YOUR_ORG/infra/.github/workflows/deploy-webhook.yml@v1
     with:
       action: deploy
       env-name: ${{ needs.plan.outputs.env-name }}
@@ -142,7 +142,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-    uses: YOUR_ORG/infra/.github/workflows/deploy-webhook.yml@main
+    uses: YOUR_ORG/infra/.github/workflows/deploy-webhook.yml@v1
     with:
       action: destroy
       env-name: pr-${{ github.event.pull_request.number }}

@@ -24,5 +24,5 @@ mistake breaks every project at once. Pin them to a **major version tag** instea
 
 ## First release
 
-`app-kit/.github/workflows/deploy.yml` still calls the workflows `@main`. When `v1` exists, change those two `uses:` lines
-to `@v1` in app-kit and in each onboarded app repo. After that, nothing on `main` reaches them until you move the tag.
+`v1.0.0` (2026-12-06). `app-kit/.github/workflows/deploy.yml` calls the workflows `@v1`. App repos onboarded before
+that still call `@main`: change their two `uses:` lines to `@v1` so main stops reaching them directly.
