@@ -25,4 +25,4 @@ mistake breaks every project at once. Pin them to a **major version tag** instea
 ## First release
 
 `v1.0.0` (2026-12-06). `app-kit/.github/workflows/deploy.yml` calls the workflows `@v1`. App repos onboarded before
-that still call `@main`: change their two `uses:` lines to `@v1` so main stops reaching them directly.
+that still call `@main`: change their `uses:` lines to `@v1` so main stops reaching them directly.
