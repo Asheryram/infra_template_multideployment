@@ -180,6 +180,45 @@ class DbTransferTests(unittest.TestCase):
             time.sleep(1.05)
         self.assertLessEqual(len(glob.glob(os.path.join(self.state, "db-backups", "*.dump"))), console.DB_BACKUPS_KEPT)
 
+    # ---- seed (copy one environment's data into another)
+    def seed(self, who, env="pr-1", src="develop", confirm="shop/pr-1", **extra):
+        import json
+        body = json.dumps({"app": "shop", "env": env, "op": "seed", "db": "api:DATABASE_URL", "from": src,
+                           "confirm": confirm, **extra}).encode()
+        return self.req("POST", "/api/dbop", who, body, {"Content-Type": "application/json"})
+
+    def test_seed_runs_the_cli_with_yes_and_no_redeploy(self):
+        st, data, _ = self.seed("dba")
+        self.assertEqual(st, 200, data)
+        self.assertEqual(self.calls, [("db", "seed", "shop", "pr-1", "--from", "develop", "--yes", "--db", "api:DATABASE_URL")])
+
+    def test_seed_needs_restore_on_the_target(self):
+        self.assertEqual(self.seed("viewer")[0], 403)
+        self.assertEqual(self.seed("outsider")[0], 404)
+        self.assertEqual(self.calls, [])
+
+    def test_seed_needs_dump_on_the_source(self):
+        # may restore previews, may NOT read develop's data
+        limited = self.store.observe_identity("kc-4", "lim", "lim@example.test", "Lim")
+        self.store.set_member("acme", limited["uid"], "member")
+        pol = self.store.save_policy("acme", "previews", "", {"Statement": [
+            {"Effect": "Allow", "Action": ["environment:*", "database:Describe"], "Resource": ["acme/shop/*"]},
+            {"Effect": "Allow", "Action": ["database:Restore"], "Resource": ["acme/shop/pr-1"]}]}, "t")
+        self.store.attach_policy(pol, limited["uid"])
+        with patch.object(console.Handler, "actor", lambda h, s: dict(limited, platform_admin=False)):
+            self.assertEqual(self.seed("lim")[0], 403)
+        self.assertEqual(self.calls, [])
+
+    def test_seed_guards(self):
+        self.assertEqual(self.seed("dba", confirm="nope")[0], 400)                       # typed confirmation
+        self.assertEqual(self.seed("admin", env="prod", confirm="shop/prod")[0], 400)    # never INTO prod
+        self.assertEqual(self.seed("dba", src="pr-1")[0], 400)                           # not from itself
+        self.assertEqual(self.seed("admin", src="prod")[0], 400)                         # prod source needs explicit ok
+        self.assertEqual(self.calls, [])
+        st, _, _ = self.seed("admin", src="prod", allow_prod=True)
+        self.assertEqual(st, 200)
+        self.assertIn("--allow-prod", self.calls[-1])
+
     def test_info_reports_what_the_person_may_do(self):
         console_info = '{"databases": []}'
         with patch.object(console, "infra", lambda *a, **k: (True, console_info)):

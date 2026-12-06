@@ -388,22 +388,20 @@ for svc in "${SERVICES[@]}"; do
         echo "$key=${!var}"
       done
 
-      cat_existing \
-        "$DEPLOY_DIR/env/common.env"        \
-        "$DEPLOY_DIR/env/$CLASS.env"        \
-        "$DEPLOY_DIR/env/$CLASS.$svc.env"   \
-        "$SECRETS_ROOT/$APP/common.env"     \
-        "$SECRETS_ROOT/$APP/$CLASS.env"     \
-        "$SECRETS_ROOT/$APP/$CLASS.$svc.env"
-      if [[ $ENV_NAME != "$CLASS" ]]; then
-        cat_existing \
-          "$SECRETS_ROOT/$APP/$ENV_NAME.env" \
-          "$SECRETS_ROOT/$APP/$ENV_NAME.$svc.env"
-      fi
+      mapfile -t var_files < <(runtime_var_files "$DEPLOY_DIR" "$APP" "$ENV_NAME" "$svc")
+      cat_existing "${var_files[@]}"
     } > "$out.tmp"
   )
   mv "$out.tmp" "$out"
 done
+
+# A preview runs code from a pull request. It must never be handed a connection to a prod database.
+if [[ $CLASS == preview ]]; then
+  leak=$(preview_prod_db_refs "$STACK_DIR"/runtime/*.env) || true
+  [[ -z $leak ]] || die "refusing to deploy a preview with a variable that points at a prod database ($leak). Previews \
+get preview databases (auto_create) or a seed copy (infra db seed / infra db template). Set ALLOW_PREVIEW_PROD_DB=true in \
+the inventory only if you really mean it."
+fi
 
 # ----------------------------------------------------------------------------- required variables
 

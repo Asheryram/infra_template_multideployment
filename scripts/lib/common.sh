@@ -164,6 +164,33 @@ resource_validate_stack() {
 # Read one key from an env file without leaking anything into the caller.
 meta_get() { ( set +u; . "$1"; printf '%s' "${!2-}" ); }
 
+# runtime_var_files <deploy_dir> <app> <env> <service>: the variable files an environment's service reads, lowest
+# precedence first. Repo files (non-secret), then console scopes: common, class, class.service, env, env.service.
+# A preview skips the console's `common` scope when PREVIEW_COMMON_SECRETS=false: then nothing set "for every
+# environment" (where prod secrets tend to end up) reaches code from a pull request; give previews their own values
+# in the `preview` scope instead.
+runtime_var_files() {
+  local dir=$1 app=$2 env=$3 svc=$4 cls
+  cls=$(env_class "$env")
+  printf '%s\n' "$dir/env/common.env" "$dir/env/$cls.env" "$dir/env/$cls.$svc.env"
+  if [[ $cls != preview || ${PREVIEW_COMMON_SECRETS:-true} != false ]]; then printf '%s\n' "$SECRETS_ROOT/$app/common.env"; fi
+  printf '%s\n' "$SECRETS_ROOT/$app/$cls.env" "$SECRETS_ROOT/$app/$cls.$svc.env"
+  if [[ $env != "$cls" ]]; then printf '%s\n' "$SECRETS_ROOT/$app/$env.env" "$SECRETS_ROOT/$app/$env.$svc.env"; fi
+}
+
+# preview_prod_db_refs <runtime env files...>: prints the variables that point at a prod database on the shared Postgres,
+# this app's or any other's (empty when none). Prod databases are the ones a prod stack has created
+# ($DEPLOY_ROOT/<app>/prod/.db_password_<db>). ALLOW_PREVIEW_PROD_DB=true turns the check off.
+preview_prod_db_refs() {
+  [[ ${ALLOW_PREVIEW_PROD_DB:-false} != true ]] || return 0
+  local f names=()
+  for f in "$DEPLOY_ROOT"/*/prod/.db_password_*; do names+=("${f##*/.db_password_}"); done
+  (( ${#names[@]} )) || return 0
+  local alt; alt=$(IFS='|'; echo "${names[*]}")
+  grep -hoE "^[A-Za-z_][A-Za-z0-9_]*=.*@${PG_CONTAINER}(:5432)?/(${alt})([?/[:space:]]|$)" "$@" 2>/dev/null \
+    | cut -d= -f1 | sort -u | paste -sd, - || true
+}
+
 cat_existing() {
   local f line key
   local platform_keys=' APP_NAME APP_ENV ENV_CLASS IS_PREVIEW PORT PUBLIC_URL INFRA_DOMAIN IMAGE_TAG GIT_BRANCH GIT_COMMIT '

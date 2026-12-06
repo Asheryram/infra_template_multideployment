@@ -155,14 +155,23 @@ infra platform pull && infra platform up
 
 ## Preview data (seed, templates, auto-created databases)
 ```bash
-# Give previews realistic data: a SANITISED dump becomes the template new preview databases are cloned from.
-infra db template shop scrubbed.dump                        # apps with one declared database
+# Give previews realistic data: a SANITISED copy becomes the template new preview databases are cloned from.
+# Build it from a live environment: copied to a scratch database, scrubbed, checked, then promoted (the old template
+# stays until the new one is complete). Examples: app-kit/.infradeploy/seed/scrub.example.sql and check.example.sql.
+infra db template shop --from staging --scrub scrub.sql --check check.sql
+infra db template shop scrubbed.dump                        # or a dump you sanitised yourself
 infra db template shop scrubbed.dump --db api:DATABASE_URL  # one template per database when there are several
 
 # Copy one environment's data into another (streamed, nothing written to disk, one transaction):
 infra db seed shop pr-12 --from develop --yes
 # refuses to seed INTO prod; --from prod needs --allow-prod (real user data: prefer a template)
 ```
+The console has the same as **Database → Seed from…** (needs Restore on the target and Dump on the source).
+
+**What previews can never get:** variables scoped to prod, staging or develop; with `PREVIEW_COMMON_SECRETS=false`
+(recommended once agents open PRs) nothing from the `common` scope either; and a connection string to any prod database
+(the deploy is refused). `local/test-preview-containment.sh` proves all three.
+
 In `infra.yml`, `auto_create: [preview]` on a database makes every new preview create it on first deploy, cloned from
 the template if one exists, so nobody has to click "Create database" for each pull request. Wiping a database
 (`infra db wipe`) still keeps it gone until someone creates it again.

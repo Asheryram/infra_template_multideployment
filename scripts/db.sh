@@ -21,6 +21,8 @@
 #                                                  Uses the newest restic snapshot when RESTIC_REPOSITORY is set
 #                                                  (that is the copy you would really restore from). --all: staging too.
 #   infra db template <app> <dump-file> [--db <id>]  set the seed new previews are cloned from
+#   infra db template <app> --from <env> --scrub <file.sql> [--check <file.sql>] [--db <id>] [--allow-prod]
+#                                                  build it from a live environment, sanitised and checked first
 #   infra db drop-template <app> [--db <id>]
 #
 # A template without --db applies only to apps that declare exactly one database; with several, give
@@ -296,18 +298,66 @@ case $action in
     ;;
 
   template)
-    app=${1:?app}; file=${2:?dump file required}
-    validate_name app "$app"
-    [[ -f $file ]] || die "no such file: $file"
+    # The seed new previews are cloned from. Either a dump file you sanitised yourself, or built here from a live
+    # environment: copied into a scratch database, scrubbed with your SQL, checked, and only then promoted.
+    # The old template stays in place until the new one is complete.
+    app=${1:?app}; shift; validate_name app "$app"
+    file="" from="" scrub="" check="" no_scrub=false allow_prod=false
+    while (( $# )); do
+      case $1 in
+        --from)       from=${2:?--from needs an environment}; shift 2 ;;
+        --scrub)      scrub=${2:?--scrub needs a .sql file}; shift 2 ;;
+        --check)      check=${2:?--check needs a .sql file}; shift 2 ;;
+        --no-scrub)   no_scrub=true; shift ;;
+        --allow-prod) allow_prod=true; shift ;;
+        -*)           die "unknown option $1" ;;
+        *)            [[ -z $file ]] || die "one dump file only"; file=$1; shift ;;
+      esac
+    done
+    [[ -n $file || -n $from ]] || die "give a dump file, or --from <env> --scrub <file.sql>"
+    [[ -z $file || -z $from ]] || die "give a dump file OR --from, not both"
     if [[ -n $DBID ]]; then
       [[ -d $DEPLOY_ROOT/$app ]] || warn "$app has no deployed environment yet; --db $DBID is not checked against infra.yml"
     fi
-    tpl=$(db_template_name "$app" "$DBID"); owner=$(db_template_owner "$app" "$DBID")
+    tpl=$(db_template_name "$app" "$DBID"); owner=$(db_template_owner "$app" "$DBID"); new="${tpl}_new"
     if ! role_exists "$owner"; then psql_admin -c "CREATE ROLE \"$owner\" NOLOGIN"; fi
+    psql_admin -c "DROP DATABASE IF EXISTS \"$new\" WITH (FORCE)" >/dev/null 2>&1
+    trap 'psql_admin -c "DROP DATABASE IF EXISTS \"$new\" WITH (FORCE)" >/dev/null 2>&1 || true' EXIT
+    psql_admin -c "CREATE DATABASE \"$new\" OWNER \"$owner\""
+    if [[ -n $file ]]; then
+      [[ -f $file ]] || die "no such file: $file"
+      docker exec -i "$PG_CONTAINER" pg_restore -U postgres -d "$new" --no-owner --role="$owner" --exit-on-error < "$file"
+    else
+      validate_name env "$from"
+      [[ -d $(stack_dir "$app" "$from") ]] || die "$app/$from is not deployed"
+      if [[ $from == prod ]]; then
+        [[ $allow_prod == true ]] || die "the source is PROD (real user data) — add --allow-prod, and a --scrub file is required"
+        [[ -n $scrub ]] || die "a template built from prod must be scrubbed: --scrub <file.sql>"
+      fi
+      [[ -n $scrub || $no_scrub == true ]] || die "say how to sanitise it: --scrub <file.sql> (or --no-scrub if $from holds no real data)"
+      [[ -z $scrub || -f $scrub ]] || die "no such file: $scrub"
+      [[ -z $check || -f $check ]] || die "no such file: $check"
+      src=$(db_name_of "$app" "$from")
+      log "AUDIT template $app${DBID:+ ($DBID)} from $app/$from by ${SUDO_USER:-${USER:-unknown}}${scrub:+, scrubbed with $(basename "$scrub")}"
+      docker exec "$PG_CONTAINER" pg_dump -U postgres -Fc "$src" \
+        | docker exec -i "$PG_CONTAINER" pg_restore -U postgres -d "$new" --no-owner --role="$owner" --exit-on-error \
+        || die "copying $app/$from failed — the current template was left unchanged"
+      if [[ -n $scrub ]]; then
+        log "scrubbing with $scrub"
+        # runs as the template's owner, so anything it creates belongs to the previews that clone it
+        { printf 'SET ROLE "%s";\n' "$owner"; cat "$scrub"; } | PGDB=$new psql_admin --single-transaction >/dev/null || die "the scrub SQL failed — the current template was left unchanged"
+      fi
+    fi
+    if [[ -n $check ]]; then
+      # The check query returns rows that must NOT be in a template (e.g. real-looking emails). Any row fails it.
+      leftovers=$(PGDB=$new psql_admin -tA < "$check" | grep -c . || true)
+      (( leftovers == 0 )) || die "the check found $leftovers row(s) that should have been scrubbed — the current template was left unchanged"
+      log "check passed: no rows from $(basename "$check")"
+    fi
     psql_admin -c "DROP DATABASE IF EXISTS \"$tpl\" WITH (FORCE)"
-    psql_admin -c "CREATE DATABASE \"$tpl\" OWNER \"$owner\""
-    docker exec -i "$PG_CONTAINER" pg_restore -U postgres -d "$tpl" --no-owner --role="$owner" < "$file"
+    psql_admin -c "ALTER DATABASE \"$new\" RENAME TO \"$tpl\""
     psql_admin -c "ALTER DATABASE \"$tpl\" WITH ALLOW_CONNECTIONS false"
+    trap - EXIT
     log "template $tpl ready — new previews of $app${DBID:+ ($DBID)} will be cloned from it"
     ;;
 

@@ -30,6 +30,7 @@ find . -name '*.sh' -not -path './app-kit/*' -print0 | xargs -0 shellcheck -x -S
 bash local/test-manifest-parser.sh
 bash local/test-db-loops.sh
 bash local/test-resource-limits.sh
+bash local/test-preview-containment.sh
 python3 local/test_console_db_transfer.py
 python3 local/test_console_injected_dbs.py
 python3 local/fuzz_test.py          # pip install hypothesis

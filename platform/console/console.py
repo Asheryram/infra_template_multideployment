@@ -103,6 +103,7 @@ def settings():
         "log_dir": get("LOG_DIR", "/var/log/infra"),
         "prefix": get("STACK_PREFIX", "infra"),
         "max_previews": get("MAX_PREVIEWS", "8"),
+        "preview_common_secrets": get("PREVIEW_COMMON_SECRETS", "true") != "false",
         "console_auth_mode": get("CONSOLE_AUTH_MODE", "basic"),
         "authentik_platform_admin_group": get("AUTHENTIK_PLATFORM_ADMIN_GROUP", "infra-platform-admins"),
         "keycloak_platform_admin_group": get("KEYCLOAK_PLATFORM_ADMIN_GROUP", "infra-platform-admins"),
@@ -498,8 +499,11 @@ def available_keys(s, app, env, svc):
     cls = env_class(env)
     repo = f"{s['deploy_root']}/{app}/{env}/deploy/env"
     srv = f"{s['secrets_root']}/{app}"
-    files = [f"{repo}/common.env", f"{repo}/{cls}.env", f"{repo}/{cls}.{svc}.env",
-             f"{srv}/common.env", f"{srv}/{cls}.env", f"{srv}/{cls}.{svc}.env"]
+    # same list, same order as runtime_var_files in scripts/lib/common.sh
+    files = [f"{repo}/common.env", f"{repo}/{cls}.env", f"{repo}/{cls}.{svc}.env"]
+    if cls != "preview" or s.get("preview_common_secrets", True):
+        files.append(f"{srv}/common.env")
+    files += [f"{srv}/{cls}.env", f"{srv}/{cls}.{svc}.env"]
     if env != cls:
         files += [f"{srv}/{env}.env", f"{srv}/{env}.{svc}.env"]
     keys = set()
@@ -1747,10 +1751,25 @@ class Handler(BaseHTTPRequestHandler):
                     args = ["db", "use", app, env, "--from", src, "--key", key, "--scope", scope, *db_args]
                     if body.get("allow_prod"):
                         args.append("--allow-prod")
+                elif op == "seed":
+                    # Replace this environment's data with a streamed copy of another environment of the same app.
+                    # Needs Restore on the target AND Dump on the source: seeding reads every row of the source.
+                    src = body.get("from", "")
+                    if not NAME.match(src) or src == env:
+                        return self.send(400, {"error": "choose another environment of this app to seed from"})
+                    if env == "prod":
+                        return self.send(400, {"error": "seeding INTO prod is not possible; use Restore"})
+                    require_action(actor, store, s, app, env, "database:Restore")
+                    require_action(actor, store, s, app, src, "database:Dump")
+                    if body.get("confirm") != f"{app}/{env}":
+                        return self.send(400, {"error": f"type {app}/{env} to confirm"})
+                    if src == "prod" and not body.get("allow_prod"):
+                        return self.send(400, {"error": "the source is prod (real user data): confirm it explicitly, or seed from a sanitised template"})
+                    args = ["db", "seed", app, env, "--from", src, "--yes", *db_args] + (["--allow-prod"] if src == "prod" else [])
                 else:
                     return self.send(400, {"error": "unknown op"})
                 self.audit(s, f"db:{op}", f"{app}/{env} {body.get('from', '')} {body.get('key', '')}".strip())
-                ok, out = infra(*args, timeout=120, actor=self.user())
+                ok, out = infra(*args, timeout=1800 if op == "seed" else 120, actor=self.user())
                 if ok and op in ("create", "wipe"):      # apply now: inject (or stop injecting) the URL and run migrations
                     ok2, out2 = infra("redeploy", app, env, timeout=600, actor=self.user())
                     ok, out = ok and ok2, out + chr(10) + out2

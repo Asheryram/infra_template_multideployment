@@ -33,6 +33,7 @@ jobs:
         run: |
           bash local/test-db-loops.sh
           bash local/test-resource-limits.sh
+          bash local/test-preview-containment.sh
       - name: Console unit tests
         run: |
           python3 local/test_console_db_transfer.py
