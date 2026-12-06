@@ -28,10 +28,14 @@ Inspect
 Projects (which repos may deploy here via signed webhooks)
   infra project add <app> --repo owner/repo [--envs preview,develop,staging,prod] [--registry-user U --registry-token T]
   infra project list | show <app> | set <app> … | rotate-secret <app> | remove <app>
+  infra project report [--json]            apps, environments, previews, last deploy, memory and database size
 
 Data
-  infra db info | create | wipe | url | use <app> <env>   per-environment database (never auto-wired)
+  infra db info | create | wipe | url | use <app> <env>   per-environment database (auto_create in infra.yml for previews)
   infra db list | psql | dump | restore | template | drop-template   (infra db --help)
+  infra db seed <app> <env> --from <env>   copy another environment's data in (never into prod)
+  infra db restore-drill                   prove the newest backups restore (monthly from cron)
+  infra db move <app> <env> --to-url-file F   move a database to Neon or another external Postgres
   infra backup
 
 Platform & housekeeping

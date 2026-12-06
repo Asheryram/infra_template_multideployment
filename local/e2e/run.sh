@@ -242,7 +242,7 @@ check "project registered (secret issued)"               "${#HSECRET}" 64
 hsend() { INFRA_WEBHOOK_URL=$HOOK INFRA_WEBHOOK_SECRET=${HS:-$HSECRET} bash "$HERE/../../scripts/webhook-send.sh" --insecure \
             --app "${HAPP:-hook-demo}" --repo "${HREPO:-acme/hook-demo}" --manifest-dir "${HDIR:-$HD}" --tag t1 --branch feature/h "$@" 2>/dev/null; }
 # HTTP status of a rejected request; retried ONLY when no status came back at all (a transient connection blip), never on a wrong status
-hhttp() { local out i; for i in 1 2 3; do out=$(hsend "$@" | grep -o 'HTTP [0-9]*'); [[ -n $out ]] && break; sleep 2; done; echo "$out"; }
+hhttp() { local out; for _ in 1 2 3; do out=$(hsend "$@" | grep -o 'HTTP [0-9]*'); [[ -n $out ]] && break; sleep 2; done; echo "$out"; }
 check "signed deploy → preview live"                     "$(hsend --action deploy --env pr-41 | jq -r .status)" succeeded
 check "  …and serving behind the gate"                   "$(code "$(svc_url hook-demo app pr-41)/")" "$([[ $PREVIEW_AUTH_MODE == keycloak ]] && echo 302 || echo 401)"
 check "tampered signature → 401"                         "$(hhttp --action deploy --env pr-42 --tamper)" "HTTP 401"

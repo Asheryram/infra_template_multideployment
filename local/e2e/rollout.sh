@@ -26,6 +26,7 @@ title() { printf '\n\033[1m━━ %s\033[0m\n' "$1"; }
 ok()    { printf '  \033[32mPASS\033[0m %s\n' "$1"; pass=$((pass + 1)); }
 bad()   { printf '  \033[31mFAIL\033[0m %s\n' "$1"; fail=$((fail + 1)); }
 check() { if [[ $2 == "$3" ]]; then ok "$1"; else bad "$1 — got '$2', expected '$3'"; fi; }
+# shellcheck source=/dev/null
 meta()  { ( . "$DEPLOY_ROOT/$APP/prod/meta.env" 2>/dev/null; printf '%s' "${!1-}" ); }
 running() { docker ps --filter "label=com.docker.compose.project=infra-$APP-prod" --filter status=running -q | wc -l; }
 allctr()  { docker ps -a --filter "label=com.docker.compose.project=infra-$APP-prod" -q | wc -l; }

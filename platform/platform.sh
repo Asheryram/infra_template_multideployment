@@ -16,6 +16,7 @@
 #   external     the host already runs nginx/apache/caddy on 80/443: Traefik listens on
 #                TRAEFIK_BIND:TRAEFIK_HTTPS_PORT (e.g. 127.0.0.1:8443) as plain HTTP and the
 #                existing proxy forwards *.DOMAIN to it (docs/shared-host.md)
+# shellcheck disable=SC2034  # read by lib/common.sh
 SCRIPT_NAME=platform
 # shellcheck source=../scripts/lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../scripts/lib/common.sh"
@@ -98,7 +99,9 @@ if [[ ,$COMPOSE_PROFILES, == *,authentik,* || $HAS_KEYCLOAK_PROFILE == true ]]; 
 else
   [[ $CONSOLE_AUTH_MODE == basic ]] \
     || die "CONSOLE_AUTH_MODE=$CONSOLE_AUTH_MODE requires its corresponding PLATFORM_PROFILES"
+  # shellcheck disable=SC2089  # YAML text for templates, never word-split as arguments
   AUTHENTIK_VPN_CIDRS_YAML='          - "127.0.0.1/32"'
+  # shellcheck disable=SC2089
   KEYCLOAK_VPN_CIDRS_YAML='          - "127.0.0.1/32"'
   CONSOLE_AUTH_MIDDLEWARE=ops-auth@file,secure-headers@file
 fi
@@ -128,6 +131,7 @@ OPS_AUTH_MIDDLEWARE="$OPS_AUTH_NAME@file"
 STATUS_MIDDLEWARES="secure-headers@file"
 [[ $OPS_AUTH_MODE == keycloak ]] && STATUS_MIDDLEWARES="ops-sso@file,secure-headers@file"
 export PREVIEW_AUTH_MODE OPS_AUTH_MODE OPS_AUTH_NAME OPS_AUTH_MIDDLEWARE STATUS_MIDDLEWARES
+# shellcheck disable=SC2090  # exported as environment, not expanded as arguments
 export CONSOLE_AUTH_MODE CONSOLE_AUTH_MIDDLEWARE CONSOLE_ROUTER_SERVICE CONSOLE_LOGOUT_MIDDLEWARE AUTHENTIK_VPN_CIDRS_YAML KEYCLOAK_VPN_CIDRS_YAML
 # The console container runs as the deploy user so its files match the CLI's ownership.
 DEPLOY_UID=$(id -u "$DEPLOY_USER"); DEPLOY_GID=$(id -g "$DEPLOY_USER")

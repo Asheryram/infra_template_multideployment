@@ -4,6 +4,7 @@
 #   2. remove images WE pulled that are no longer used (never touches other users' images)
 #
 #   infra cleanup [--dry-run]
+# shellcheck disable=SC2034  # read by lib/common.sh
 SCRIPT_NAME=cleanup
 # shellcheck source=lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"

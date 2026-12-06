@@ -24,11 +24,15 @@ services:
     required_env: []
     #  - JWT_SECRET
 
-    # Declares databases this service needs. They are NOT created automatically: use the console's
-    # Database button (or `infra db create`) per environment. Once created, the URL is injected as the
-    # named variable on the next deploy (the console redeploys for you).
+    # Declares databases this service needs. By default they are NOT created automatically: use the
+    # console's Database button (or `infra db create`) per environment. Once created, the URL is injected
+    # as the named variable on the next deploy (the console redeploys for you).
+    # `auto_create` lists environment classes (preview, develop, staging — never prod) where the deploy
+    # creates the database itself. Previews are cloned from the app's sanitised seed template when the
+    # operator has set one (`infra db template`), otherwise they start empty and your migrations run.
     databases: []
     #  - inject_as: DATABASE_URL
+    #    auto_create: [preview] # a fresh database for every pull request, no manual step
     #  - inject_as: ANALYTICS_DATABASE_URL
     #    password: analytics    # optional: fixed password instead of a generated one
 
@@ -40,6 +44,16 @@ services:
 # migrate:
 #   service: app
 #   cmd: npm run migrate
+
+# Optional: after each deploy, run a check against the live services (e.g. your end-to-end tests) in a one-off
+# container of one service, on the environment's private network. It reaches services directly at
+# $INFRA_CHECK_URL_<SERVICE> (e.g. INFRA_CHECK_URL_API=http://api:8080), not through the login. The result is
+# shown on the PR and fails the deploy check; nothing is rolled back.
+# check:
+#   service: app
+#   cmd: npm run e2e -- --base-url "$INFRA_CHECK_URL_APP"
+#   timeout: 300                # seconds, 10-1800
+#   on: [preview]               # classes to run it on (default: preview)
 
 # Optional: cap open previews for this app.
 # max_previews_per_app: 3

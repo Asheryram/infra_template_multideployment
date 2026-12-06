@@ -774,6 +774,7 @@ async function renderDatabase(dr, app, env, dbSources) {
     ? (d.exists ? `<span class="chip ok" style="margin:0">created</span><span class="muted" style="font-size:12px">${esc(d.size)}</span>` : '<span class="chip bad" style="margin:0">missing in Postgres</span>')
     : d.wiped ? '<span class="chip" style="margin:0">wiped</span>' : '<span class="chip quiet" style="margin:0">not created</span>';
   const pending = dbs.filter(d => !d.created);
+  const seedFrom = others.filter(x => x.APP === app && x.ENV_NAME !== env).map(x => x.ENV_NAME);
   box.innerHTML = `
     ${dbs.map(d => `<div class="db" data-db="${esc(d.id)}">
       <div class="db-top">
@@ -782,6 +783,7 @@ async function renderDatabase(dr, app, env, dbSources) {
           ${i.can_manage && !d.created ? `<button class="btn primary" data-dbcreate="${esc(d.id)}">${d.wiped ? 'Recreate (empty)' : 'Create database'}</button>` : ''}
           ${i.can_dump && d.created && d.exists ? `<button class="btn" data-dbdump="${esc(d.id)}">Download dump</button>` : ''}
           ${i.can_restore && d.created && d.exists ? `<button class="btn danger" data-dbrestore="${esc(d.id)}">Restore…</button>` : ''}
+          ${i.can_restore && d.created && d.exists && env !== 'prod' && seedFrom.length ? `<button class="btn danger" data-dbseed="${esc(d.id)}">Seed from…</button>` : ''}
           ${i.can_wipe && d.created ? `<button class="btn danger" data-dbwipe="${esc(d.id)}">Wipe…</button>` : ''}
         </span>
       </div>
@@ -789,7 +791,7 @@ async function renderDatabase(dr, app, env, dbSources) {
       ${d.created ? `<div class="db-url" data-urlbox><code data-urltext>${esc(d.url_masked || '')}</code>
         ${i.can_reveal ? `<button class="btn" data-dbreveal="${esc(d.id)}">Reveal</button>` : ''}</div>` : ''}
     </div>`).join('')}
-    <p class="db-note">Declared databases are <b>not</b> created automatically. Creating one provisions it in the shared Postgres and redeploys this environment so its URL is injected as <span class="mono">${esc(dbs.map(d => d.inject_as).join(', '))}</span>.
+    <p class="db-note">Declared databases are created on demand, or on first deploy where <span class="mono">infra.yml</span> sets <span class="mono">auto_create</span>. Creating one provisions it in the shared Postgres and redeploys this environment so its URL is injected as <span class="mono">${esc(dbs.map(d => d.inject_as).join(', '))}</span>.
       ${i.can_reveal ? '' : 'Only platform administrators can reveal the full connection URL.'}</p>
     <div class="row">${i.can_manage && pending.length > 1 ? `<button class="btn primary" id="dbCreateAll">Create all (${pending.length})</button>` : ''}</div>
     ${others.length && i.can_manage && dbs.some(d => d.created) ? `<div class="row" style="margin-top:4px">Point a variable at another environment's database
@@ -840,6 +842,16 @@ async function renderDatabase(dr, app, env, dbSources) {
       done(r, 'Database restored and redeployed');
     };
     input.click();
+  });
+  box.querySelectorAll('[data-dbseed]').forEach(btn => btn.onclick = async () => {
+    const from = (prompt(`Copy the data of ${btn.dataset.dbseed} from which environment of ${app}?\n${seedFrom.join(', ')}`, seedFrom.includes('develop') ? 'develop' : seedFrom[0]) || '').trim();
+    if (!from) return;
+    if (!seedFrom.includes(from)) return toast(`${from} is not an environment of ${app}`);
+    const allow_prod = from === 'prod' && confirm('The source is PROD: real user data will be copied into this environment. Continue?');
+    if (from === 'prod' && !allow_prod) return toast('Not confirmed');
+    const c = prompt(`Replace ALL data of ${btn.dataset.dbseed} in ${app}/${env} with a copy from ${app}/${from}?\nType ${app}/${env} to confirm:`);
+    if (c !== `${app}/${env}`) return toast('Not confirmed');
+    done(await api('/api/dbop', { app, env, op: 'seed', db: btn.dataset.dbseed, from, confirm: c, allow_prod }), `Seeded from ${from}`);
   });
   box.querySelectorAll('[data-dbwipe]').forEach(btn => btn.onclick = async () => {
     const c = prompt(`Wipe database ${btn.dataset.dbwipe} of ${app}/${env}? All data is deleted.\nType ${app}/${env} to confirm:`);

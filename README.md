@@ -42,13 +42,13 @@ A repo declares `services:` in `.infradeploy/infra.yml`; **each service deploys 
 | `web` or `app` | `shop.<domain>` |
 | anything else, e.g. `api` | `api-shop.<domain>` |
 
-Per service: `image`, `port`, `health_path`, `required_env` (a missing key blocks the deploy), `databases` (declared, created on demand), `host`, build hints. Nothing is auto-wired between services — `API_URL` is an ordinary variable. Sidecars (Redis, workers) are just more services. See [app-kit/README.md](app-kit/README.md).
+Per service: `image`, `port`, `health_path`, `required_env` (a missing key blocks the deploy), `databases` (declared, created on demand, or automatically for previews with `auto_create: [preview]`), `host`, build hints. Nothing is auto-wired between services — `API_URL` is an ordinary variable. Sidecars (Redis, workers) are just more services. See [app-kit/README.md](app-kit/README.md).
 
 ## Environments
 
 | Trigger | Env | Notes |
 |---|---|---|
-| PR opened/updated | `pr-<n>` | access-gated (Keycloak login + a role covering it), `noindex`, databases created on demand, auto-removed |
+| PR opened/updated | `pr-<n>` | access-gated (Keycloak login + a role covering it), `noindex`, databases created on demand or automatically (`auto_create`, cloned from a sanitised seed), auto-removed |
 | push `develop` | `develop` | |
 | push `staging` | `staging` | |
 | push `main` | `prod` | gate it with required reviewers on the `prod` GitHub Environment |
@@ -149,5 +149,6 @@ More in the [runbook](docs/runbook.md).
 ## Known limits
 
 - **One server = one point of failure.** Backups and a rebuild from `bootstrap/` are your recovery plan. Practise it on the VM.
-- **Brief blip on deploy.** `compose up` replaces the container, which takes a second or two for previews and prod alike. Zero-downtime prod needs blue/green (see architecture doc).
-- **Shared Postgres.** It's efficient, but a runaway query in a preview can slow prod. Move prod to managed Postgres when it matters and set its connection string as a production app variable.
+- **Short gap on develop and preview deploys.** They replace containers in place (a second or two). prod and staging deploy *rolling*: the new version starts next to the old one, is watched for errors, and is rolled back automatically if it fails ([docs/zero-downtime-deploys.md](docs/zero-downtime-deploys.md)).
+- **Shared Postgres.** Preview roles get a 5-connection limit and a 10 s statement timeout, but they still share CPU and disk with prod. Before real users, move prod to a managed Postgres (or a second host) and set its connection string as a production app variable. Tracked as PLAN item B2.
+- **Previews run code from pull requests on the same host as prod.** Containers are isolated (own network, CPU/RAM/pid limits, `no-new-privileges`), and fork PRs never deploy. Agents and collaborators who can push branches can still run code next to prod: keep prod on its own server once you rely on it (PLAN item B3).

@@ -2,6 +2,21 @@
 
 All commands run on the server. `infra` works for any user in the `deploy` group. Use `sudo -u deploy infra …` from the admin account. **Installing from scratch?** See [runbook-fresh-install.md](runbook-fresh-install.md).
 
+## Ten minutes a week
+
+Do this every week, in this order. If a step shows something you don't understand, stop and read that section below.
+
+| Check | Command | What "good" looks like |
+|---|---|---|
+| Host is healthy | `infra host-check` | no alerts; disk under `DISK_ALERT_PCT` |
+| Nothing is stuck | `infra list` | every environment has its containers up; no preview older than `PREVIEW_TTL_DAYS` |
+| Backups ran and left the server | `ls -t /srv/backups \| head -3` and `restic snapshots --latest 3` | last night's folder and snapshot exist |
+| A restore still works | `infra db restore-drill` (once a month) | `restore drill OK` for every prod database |
+| Failed deploys | `grep -i 'BLOCKED\|failed' /var/log/infra/deploy.log \| tail` | nothing you didn't already know about |
+| Who changed access or data | `grep AUDIT /var/log/infra/db.log \| tail`; console → Audit | only changes you expect |
+| Updates | `apt list --upgradable 2>/dev/null \| wc -l`; Dependabot PRs on this repo | security updates applied (dedicated hosts do this unattended) |
+| Certificates | `infra platform cert status` | more than 30 days left |
+
 ## Add a new app
 1. The team copies `app-kit/.infradeploy/` and `app-kit/.github/` into their repo and sets `name:` (unique on the server) and the services in `.infradeploy/infra.yml`.
 2. Register the repo: `sudo -u deploy infra project add <app> --repo <owner/repo> --gh-token <token>` (`<app>` = the `name:`). The GitOps watcher (`systemctl restart infra-gitops`) then deploys on every push. For the GitHub Actions webhook path, save the one-time `INFRA_WEBHOOK_URL` / `INFRA_WEBHOOK_SECRET` output as repository Actions secrets instead.
@@ -116,10 +131,51 @@ infra db restore shop prod "${BACKUP_DIR:-/srv/backups}/2026-10-07/shop_prod.dum
 infra restart shop prod
 ```
 
+Prove backups restore **before** you need them: `infra db restore-drill` (cron runs it on the 1st of every month) restores
+the newest backup of each prod database into a scratch database, compares it with the live one, drops it, and alerts on
+failure. With `RESTIC_REPOSITORY` set it drills the off-server snapshot, which is the copy you would really restore from.
+`infra host-check` alerts when the last drill failed or is more than 40 days old.
+
+## Move a prod database to Neon
+
+Previews and prod share one Postgres on this server; prod belongs on a managed one before real users arrive.
+
+1. **In Neon:** create a project in the region **closest to this server** (every query crosses that distance: a VPS in
+   Europe talking to `us-east-2` adds roughly 90 ms per round trip). Use a Postgres major version no newer than
+   `PG_CLIENT_IMAGE` (default `postgres:18-alpine`). For prod, turn off scale-to-zero if your plan allows it, or the
+   first request after idle waits for the compute to start.
+2. Copy the **direct** connection string (host without `-pooler`, with `sslmode=require`) into a file only root can read:
+   `install -m 600 /dev/stdin /root/neon-shop.url` and paste it.
+3. Move it (stops the environment for the copy, so nothing is written to the old database meanwhile):
+   ```bash
+   sudo -u deploy infra db move shop prod --to-url-file /root/neon-shop.url --db api:DATABASE_URL
+   shred -u /root/neon-shop.url
+   ```
+   It refuses a target that already has tables, copies in one transaction, compares table counts, sets
+   `DATABASE_URL` in the `prod` scope (a variable wins over the injected local database) and redeploys.
+4. **Roll back:** delete `DATABASE_URL` from the prod scope in the console and redeploy; the old database is untouched.
+   **When sure:** `infra db wipe shop prod --db api:DATABASE_URL --i-really-mean-prod`.
+
+Afterwards: nightly backups also dump the Neon database through `PG_CLIENT_IMAGE` (a copy you control, off-server with
+restic), the monthly restore drill includes it, and previews can never be given its URL.
+
+## Alerts
+
+| Situation | How you hear about it |
+|---|---|
+| Disk, memory, crash-looping or unhealthy containers, failed deploys / backups / restore drill | chat webhook and/or ntfy (high) |
+| **A prod URL answers 5xx or nothing**, Traefik or Postgres not running | ntfy **urgent**: rings through Do Not Disturb |
+| **The whole server is down** (nothing above can be sent) | the outside heartbeat stops → that service alerts you |
+
+Setup: install the ntfy app, subscribe to a long random topic, put it in `NTFY_TOPIC` in the inventory. Then create a
+check on healthchecks.io (period 10 min, grace 10 min), connect its ntfy integration to the same topic, and put the
+ping URL in `HEARTBEAT_URL`. Test it: `infra host-check`, then stop cron for 25 minutes and wait for the page.
+
 ## Rebuild the server from scratch (disaster recovery)
 1. New VPS, point DNS at it.
 2. `git clone` this repo, copy the inventory, then run `bootstrap/install.sh`.
-3. Restore `/etc/infra` from `etc-infra.tgz` in the latest backup (restic restore).
+3. Restore `/etc/infra` from `etc-infra.tgz` in the latest backup (restic restore). Put `console-access.sqlite3` back in
+   `/var/lib/infra/`, unpack `state.tgz` there (project registry, overrides) and `audit-logs.tgz` into `/var/log/infra/`.
 4. `infra platform up`
 5. Restore roles: `docker exec -i infra-postgres psql -U postgres < globals.sql`, then `infra db restore` for each prod/staging DB.
 6. Re-run the latest `main`/`staging`/`develop` workflows in each repo (or `infra deploy` by hand).
@@ -132,6 +188,29 @@ cd /opt/infra && git pull
 sudo bash bootstrap/install.sh inventory/<server>.env   # idempotent, picks up changed files
 infra platform pull && infra platform up
 ```
+
+## Preview data (seed, templates, auto-created databases)
+```bash
+# Give previews realistic data: a SANITISED copy becomes the template new preview databases are cloned from.
+# Build it from a live environment: copied to a scratch database, scrubbed, checked, then promoted (the old template
+# stays until the new one is complete). Examples: app-kit/.infradeploy/seed/scrub.example.sql and check.example.sql.
+infra db template shop --from staging --scrub scrub.sql --check check.sql
+infra db template shop scrubbed.dump                        # or a dump you sanitised yourself
+infra db template shop scrubbed.dump --db api:DATABASE_URL  # one template per database when there are several
+
+# Copy one environment's data into another (streamed, nothing written to disk, one transaction):
+infra db seed shop pr-12 --from develop --yes
+# refuses to seed INTO prod; --from prod needs --allow-prod (real user data: prefer a template)
+```
+The console has the same as **Database → Seed from…** (needs Restore on the target and Dump on the source).
+
+**What previews can never get:** variables scoped to prod, staging or develop; with `PREVIEW_COMMON_SECRETS=false`
+(recommended once agents open PRs) nothing from the `common` scope either; and a connection string to any prod database
+(the deploy is refused). `local/test-preview-containment.sh` proves all three.
+
+In `infra.yml`, `auto_create: [preview]` on a database makes every new preview create it on first deploy, cloned from
+the template if one exists, so nobody has to click "Create database" for each pull request. Wiping a database
+(`infra db wipe`) still keeps it gone until someone creates it again.
 
 ## Rotate credentials
 | What | How |

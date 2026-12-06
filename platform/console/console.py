@@ -103,6 +103,7 @@ def settings():
         "log_dir": get("LOG_DIR", "/var/log/infra"),
         "prefix": get("STACK_PREFIX", "infra"),
         "max_previews": get("MAX_PREVIEWS", "8"),
+        "preview_common_secrets": get("PREVIEW_COMMON_SECRETS", "true") != "false",
         "console_auth_mode": get("CONSOLE_AUTH_MODE", "basic"),
         "authentik_platform_admin_group": get("AUTHENTIK_PLATFORM_ADMIN_GROUP", "infra-platform-admins"),
         "keycloak_platform_admin_group": get("KEYCLOAK_PLATFORM_ADMIN_GROUP", "infra-platform-admins"),
@@ -498,8 +499,11 @@ def available_keys(s, app, env, svc):
     cls = env_class(env)
     repo = f"{s['deploy_root']}/{app}/{env}/deploy/env"
     srv = f"{s['secrets_root']}/{app}"
-    files = [f"{repo}/common.env", f"{repo}/{cls}.env", f"{repo}/{cls}.{svc}.env",
-             f"{srv}/common.env", f"{srv}/{cls}.env", f"{srv}/{cls}.{svc}.env"]
+    # same list, same order as runtime_var_files in scripts/lib/common.sh
+    files = [f"{repo}/common.env", f"{repo}/{cls}.env", f"{repo}/{cls}.{svc}.env"]
+    if cls != "preview" or s.get("preview_common_secrets", True):
+        files.append(f"{srv}/common.env")
+    files += [f"{srv}/{cls}.env", f"{srv}/{cls}.{svc}.env"]
     if env != cls:
         files += [f"{srv}/{env}.env", f"{srv}/{env}.{svc}.env"]
     keys = set()
@@ -1401,6 +1405,10 @@ class Handler(BaseHTTPRequestHandler):
                     grants = body.get("grants", [])
                     if not isinstance(grants, list):
                         return self.send(400, {"error": "grants must be a list"})
+                    for g in grants:                     # invitations never put anyone into a group holding Privileged actions
+                        gid = isinstance(g, dict) and g.get("group") and store.group_id_by_name(organization, g["group"])
+                        if gid and store.group_grants_privileged(gid):
+                            return self.send(400, {"error": f"group {g['group']!r} holds Privileged actions: a platform administrator adds people to it after they join"})
                     invitation = store.create_invitation(organization, email, actor["uid"], grants, member_role)
                     account = {"account": "skipped", "delivery": None}
                     if body.get("create_account", True) and kc_enabled():
@@ -1466,10 +1474,14 @@ class Handler(BaseHTTPRequestHandler):
                     if operation == "group-delete":
                         store.delete_group(gid)
                     elif operation == "group-member-add":
+                        if store.group_grants_privileged(gid) and not is_platform_admin(actor):
+                            return self.send(403, {"error": "this group holds Privileged actions: only a platform administrator may add people to it"})
                         store.add_group_member(gid, body.get("uid", ""))
                     elif operation == "group-member-remove":
                         store.remove_group_member(gid, body.get("uid", ""))
                     elif operation == "group-policy-attach":
+                        if store.policy_grants_privileged(body.get("policy", "")) and not is_platform_admin(actor):
+                            return self.send(403, {"error": "this policy grants Privileged actions: only a platform administrator may attach it"})
                         store.attach_group_policy(gid, body.get("policy", ""))
                     else:
                         store.detach_group_policy(gid, body.get("policy", ""))
@@ -1484,13 +1496,15 @@ class Handler(BaseHTTPRequestHandler):
                     if operation == "policy-save":
                         doc = policy_mod.validate_document(body.get("document"), organization, is_platform_admin(actor))
                         pid = store.save_policy(organization, body.get("name", ""), body.get("description", "") or "", doc,
-                                                actor["uid"], pid or None)
+                                                actor["uid"], pid or None, platform=is_platform_admin(actor))
                         self.audit(s, "policy:save", f"{organization} id={pid} name={body.get('name', '')} statements={len(doc['Statement'])}")
                         return self.send(200, {"ok": True, "id": pid})
                     if operation == "policy-delete":
                         store.delete_policy(pid)
                         self.audit(s, "policy:delete", f"{organization} id={pid}")
                     elif operation == "policy-attach":
+                        if store.policy_grants_privileged(pid) and not is_platform_admin(actor):
+                            return self.send(403, {"error": "this policy grants Privileged actions: only a platform administrator may attach it"})
                         store.attach_policy(pid, body.get("uid", ""))
                         self.audit(s, "policy:attach", f"{organization} id={pid} uid={body.get('uid', '')}")
                     else:
@@ -1747,10 +1761,25 @@ class Handler(BaseHTTPRequestHandler):
                     args = ["db", "use", app, env, "--from", src, "--key", key, "--scope", scope, *db_args]
                     if body.get("allow_prod"):
                         args.append("--allow-prod")
+                elif op == "seed":
+                    # Replace this environment's data with a streamed copy of another environment of the same app.
+                    # Needs Restore on the target AND Dump on the source: seeding reads every row of the source.
+                    src = body.get("from", "")
+                    if not NAME.match(src) or src == env:
+                        return self.send(400, {"error": "choose another environment of this app to seed from"})
+                    if env == "prod":
+                        return self.send(400, {"error": "seeding INTO prod is not possible; use Restore"})
+                    require_action(actor, store, s, app, env, "database:Restore")
+                    require_action(actor, store, s, app, src, "database:Dump")
+                    if body.get("confirm") != f"{app}/{env}":
+                        return self.send(400, {"error": f"type {app}/{env} to confirm"})
+                    if src == "prod" and not body.get("allow_prod"):
+                        return self.send(400, {"error": "the source is prod (real user data): confirm it explicitly, or seed from a sanitised template"})
+                    args = ["db", "seed", app, env, "--from", src, "--yes", *db_args] + (["--allow-prod"] if src == "prod" else [])
                 else:
                     return self.send(400, {"error": "unknown op"})
                 self.audit(s, f"db:{op}", f"{app}/{env} {body.get('from', '')} {body.get('key', '')}".strip())
-                ok, out = infra(*args, timeout=120, actor=self.user())
+                ok, out = infra(*args, timeout=1800 if op == "seed" else 120, actor=self.user())
                 if ok and op in ("create", "wipe"):      # apply now: inject (or stop injecting) the URL and run migrations
                     ok2, out2 = infra("redeploy", app, env, timeout=600, actor=self.user())
                     ok, out = ok and ok2, out + chr(10) + out2

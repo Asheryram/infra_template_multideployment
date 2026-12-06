@@ -175,6 +175,9 @@ class AccessStore:
                 db.execute("ALTER TABLE project_links ADD COLUMN mode TEXT NOT NULL DEFAULT 'paths'")
             if "excludes" not in cols:
                 db.execute("ALTER TABLE project_links ADD COLUMN excludes TEXT NOT NULL DEFAULT ''")
+            # policies saved by a platform administrator may grant non-delegable (Privileged) actions; others never do
+            if "platform" not in {r[1] for r in db.execute("PRAGMA table_info(policies)")}:
+                db.execute("ALTER TABLE policies ADD COLUMN platform INTEGER NOT NULL DEFAULT 0")
         os.chmod(path, 0o660)
         self.migrate_legacy_grants()
 
@@ -350,7 +353,7 @@ class AccessStore:
         for g in json.loads(inv["grants"]):
             if g.get("group"):
                 gid = self.group_id_by_name(inv["organization"], g["group"])
-                if gid:
+                if gid and not self.group_grants_privileged(gid):   # a platform admin adds people to those directly
                     self.add_group_member(gid, uid)
             elif g["app"] == "*":
                 self.grant_organization(inv["organization"], uid, g["role"])
@@ -493,14 +496,18 @@ class AccessStore:
             out = policy.compile_grants(org_g, proj_g, env_g)
             for r in db.execute("SELECT organization FROM organization_members WHERE uid=? AND role='org_admin'", (uid,)):
                 out.append((f"organization admin of {r['organization']}", 0, policy.org_admin_statement(r["organization"])))
-            for r in db.execute("""SELECT p.name, p.document, NULL AS grp FROM policies p
+            for r in db.execute("""SELECT p.name, p.document, p.platform, NULL AS grp FROM policies p
                                    JOIN policy_attachments a ON a.policy_id=p.id WHERE a.uid=?
                                    UNION
-                                   SELECT p.name, p.document, g.name FROM policies p
+                                   SELECT p.name, p.document, p.platform, g.name FROM policies p
                                    JOIN group_policies gp ON gp.policy_id=p.id JOIN groups g ON g.id=gp.group_id
                                    JOIN group_members gm ON gm.group_id=g.id WHERE gm.uid=? ORDER BY 1""", (uid, uid)):
                 via = f" (via group {r['grp']})" if r["grp"] else ""
                 for i, st in enumerate(json.loads(r["document"])["Statement"], 1):
+                    if not r["platform"]:                 # written by an organization admin: Privileged actions never apply
+                        st = policy.strip_non_delegable(st)
+                        if st is None:
+                            continue
                     out.append((f"policy {r['name']}{via} #{i}", i, st))
         return out
 
@@ -545,24 +552,36 @@ class AccessStore:
             r = db.execute("SELECT organization FROM policies WHERE id=?", (policy_id,)).fetchone()
             return r["organization"] if r else None
 
-    def save_policy(self, organization, name, description, document, created_by, policy_id=None):
+    def save_policy(self, organization, name, description, document, created_by, policy_id=None, platform=False):
         if not re.match(r"^[A-Za-z0-9][A-Za-z0-9 _.-]{0,59}$", name or ""):
             raise ValueError("policy name: 1-60 letters, digits, space, . _ -")
         now = int(time.time())
         with self.connect() as db:
             if policy_id:
-                cur = db.execute("UPDATE policies SET name=?, description=?, document=?, updated_at=? WHERE id=? AND organization=?",
-                                 (name, description[:300], json.dumps(document), now, policy_id, organization))
+                cur = db.execute("UPDATE policies SET name=?, description=?, document=?, updated_at=?, platform=? WHERE id=? AND organization=?",
+                                 (name, description[:300], json.dumps(document), now, int(bool(platform)), policy_id, organization))
                 if not cur.rowcount:
                     raise ValueError("policy not found")
                 return policy_id
             pid = secrets.token_hex(8)
             try:
-                db.execute("INSERT INTO policies (id, organization, name, description, document, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
-                           (pid, organization, name, description[:300], json.dumps(document), created_by, now, now))
+                db.execute("INSERT INTO policies (id, organization, name, description, document, created_by, created_at, updated_at, platform) VALUES (?,?,?,?,?,?,?,?,?)",
+                           (pid, organization, name, description[:300], json.dumps(document), created_by, now, now, int(bool(platform))))
             except sqlite3.IntegrityError:
                 raise ValueError("a policy with that name already exists in this organization") from None
             return pid
+
+    def policy_grants_privileged(self, policy_id):
+        """True when the policy is a platform administrator's and grants a non-delegable action: attaching it, or adding
+        someone to a group that holds it, is then a platform administrator's decision too."""
+        with self.connect() as db:
+            r = db.execute("SELECT document, platform FROM policies WHERE id=?", (policy_id,)).fetchone()
+        return bool(r and r["platform"] and any(policy.grants_non_delegable(st) for st in json.loads(r["document"])["Statement"]))
+
+    def group_grants_privileged(self, group_id):
+        with self.connect() as db:
+            pids = [r["policy_id"] for r in db.execute("SELECT policy_id FROM group_policies WHERE group_id=?", (group_id,))]
+        return any(self.policy_grants_privileged(p) for p in pids)
 
     def delete_policy(self, policy_id):
         with self.connect() as db:

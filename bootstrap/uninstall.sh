@@ -15,7 +15,10 @@ set -Eeuo pipefail
 
 ENV_FILE=/etc/infra/infra.env
 [[ -f /etc/infra/.managed-by-infra-template ]] || { echo "no infra installation found (/etc/infra marker missing)"; exit 1; }
-set -a; . "$ENV_FILE"; set +a
+set -a
+# shellcheck source=/dev/null
+. "$ENV_FILE"
+set +a
 DEPLOY_USER=${DEPLOY_USER:-deploy}
 STATE_DIR=${STATE_DIR:-/var/lib/infra}
 DEPLOY_ROOT=${DEPLOY_ROOT:-/srv/deployments}
@@ -29,7 +32,10 @@ fi
 echo "== app stacks"
 for meta in "$DEPLOY_ROOT"/*/*/meta.env; do
   [[ -f $meta ]] || continue
-  app=$(. "$meta"; echo "$APP"); env=$(. "$meta"; echo "$ENV_NAME")
+  # shellcheck source=/dev/null
+  app=$(. "$meta"; echo "$APP")
+  # shellcheck source=/dev/null
+  env=$(. "$meta"; echo "$ENV_NAME")
   sudo -u "$DEPLOY_USER" infra destroy --app "$app" --env "$env" --i-really-mean-prod || echo "  could not destroy $app/$env"
 done
 # Anything left that carries our label (e.g. a half-finished deploy)

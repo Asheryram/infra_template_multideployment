@@ -5,7 +5,7 @@ This guide covers tenant-facing access through the Infra Console. It does not gr
 ## Access model
 
 - **Platform administrators** belong to the configured identity-provider group (`KEYCLOAK_PLATFORM_ADMIN_GROUP`, default `infra-platform-admins`). They create organizations, connect registered projects, appoint organization admins and may use every action, including the privileged ones.
-- An **organization** is one client. Inside it a person is either an **organization admin** — has **every action on everything scoped to that organization** (all its projects and environments, including destroy, database wipe / URL reveal and secrets) and manages its people, groups and policies. Registering projects, GitOps, the activity log and the platform ops tools stay with platform administrators — or a **member**, who can do **nothing** until they are put in a **group** or have a **policy** attached.
+- An **organization** is one client. Inside it a person is either an **organization admin** — has **every non-Privileged action on everything scoped to that organization** (all its projects and environments) and manages its people, groups and policies. **Privileged actions** (destroy, database wipe / dump / restore / URL reveal, secrets, resource ceilings) are granted only by a platform administrator, through a policy the platform administrator saves; an organization admin can neither hold nor grant them. Registering projects, GitOps, the activity log and the platform ops tools stay with platform administrators — or a **member**, who can do **nothing** until they are put in a **group** or have a **policy** attached.
 - **Permissions are policies** (see below): *Allow* or *Deny* individual **actions** on **resources** `organization/project/environment`, optionally limited by branch, environment class or an expiry date. Policies attach to **groups** (and to single people); a person's permissions are the union of everything attached to them and their groups; an explicit Deny always wins.
 - **Groups** belong to one organization (QA, Backend, Client X…). Put people in groups, attach policies to the groups: changing a policy changes everyone in the group at once.
 - Least privilege is the default: what a person cannot **list** does not exist for them (404, not 403).
@@ -65,7 +65,7 @@ Presets (copy them into a policy): **Viewer** = list, view, open, read logs, lis
 
 ## Permission matrix
 
-Actors: **platform admin** · **organization admin** (every action in their organization, plus managing its people, groups and policies) · **organization member** (nothing until in a group or given a policy). The columns are the three presets; a policy can mix any actions.
+Actors: **platform admin** · **organization admin** (every non-Privileged action in their organization, plus managing its people, groups and policies) · **organization member** (nothing until in a group or given a policy). The columns are the three presets; a policy can mix any actions.
 
 | Action (a role is a preset of the actions below; see Policies for the exact action names) | viewer | operator | maintainer | platform admin only |
 |---|:-:|:-:|:-:|:-:|
@@ -87,7 +87,12 @@ Underneath, **every permission is an action on a resource, denied by default** �
 
 **Resources** are `organization/project/environment`, with `*` wildcards: `acme/*` (everything of the client), `acme/shop-api/*` (a project), `acme/shop-api/prod`, `acme/shop-web/pr-*`.
 
-**Actions**, by access level (Privileged actions are the dangerous ones; an organization admin can allow them inside their own organization):
+**Actions**, by access level. Privileged actions read or destroy everything (all of a database's data, secrets) and are **reserved for platform administrators**:
+
+- only a policy saved by a platform administrator can allow them; in any other policy (including ones saved before this rule) they are ignored, and the editor refuses them, wildcards included;
+- only a platform administrator may attach such a policy, attach it to a group, or add people to a group that holds one;
+- invitations never put anyone into such a group: a platform administrator adds them after they join.
+
 
 | Level | Actions |
 |---|---|

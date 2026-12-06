@@ -8,10 +8,13 @@
 #   infra project set <app> [--repo R] [--envs E] [--prod-branch B] [--registry-user U --registry-token T] [--gh-token T]
 #   infra project rotate-secret <app>     new webhook secret (old one stops working immediately)
 #   infra project remove <app>            revoke webhook access (environments keep running)
+#   infra project report [--json]         every app on the server: repo, environments, previews, last deploy,
+#                                         memory in use now, database size
 #
 # <app> is the APP_NAME in the repo's manifest. A monorepo with several apps registers each one.
 # Secrets live in $STATE_DIR/projects/<app>.env (0600, deploy user). They're printed once — give
 # the repo INFRA_WEBHOOK_URL and INFRA_WEBHOOK_SECRET as GitHub Actions secrets.
+# shellcheck disable=SC2034  # read by lib/common.sh
 SCRIPT_NAME=project
 # shellcheck source=lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
@@ -123,6 +126,45 @@ case $action in
       n=$( { find "$DEPLOY_ROOT/$app" -mindepth 1 -maxdepth 1 -type d 2>/dev/null || true; } | wc -l)
       printf '%-24s %-34s %-30s %s\n' "$app" "$(meta_get "$f" REPO)" "$(meta_get "$f" ENVS)" "$n"
     done
+    ;;
+
+  report)
+    # Every app with a deployment here, registered or not (an unregistered one was deployed by hand or by the runner).
+    # shellcheck source=lib/db.sh
+    source "$INFRA_ROOT/scripts/lib/db.sh"
+    pg=false; pg_running && pg=true
+    declare -A MEM=()
+    while read -r app bytes; do MEM[$app]=$(( ${MEM[$app]:-0} + bytes )); done < <(
+      ids=$(docker ps -q --filter "label=$MANAGED_LABEL" --filter label=infra.app)
+      [[ -z $ids ]] || docker stats --no-stream --format '{{.ID}} {{.MemUsage}}' $ids | while read -r id use _; do
+        printf '%s %s\n' "$(docker inspect -f '{{index .Config.Labels "infra.app"}}' "$id")" "$(numfmt --from=iec-i --suffix=B "${use%B}B" 2>/dev/null | tr -dc 0-9 || echo 0)"
+      done)
+    rows=()
+    for d in "$DEPLOY_ROOT"/*/; do
+      app=$(basename "$d"); [[ -n $(find "$d" -mindepth 2 -maxdepth 2 -name meta.env -print -quit) ]] || continue
+      envs=0 previews=0 last=0 last_env=""
+      for m in "$d"*/meta.env; do
+        envs=$((envs + 1)); e=$(basename "$(dirname "$m")"); [[ $e == pr-* ]] && previews=$((previews + 1))
+        at=$(meta_get "$m" DEPLOYED_AT); if [[ ${at:-0} -gt $last ]]; then last=$at; last_env=$e; fi
+      done
+      dbsize=0
+      if $pg; then dbsize=$(sql_scalar "SELECT coalesce(sum(pg_database_size(datname)),0) FROM pg_database WHERE datname LIKE '$(db_ident "$app")\_%'"); fi
+      f=$(pfile "$app"); repo=$([[ -f $f ]] && meta_get "$f" REPO || echo "")
+      rows+=("$(jq -cn --arg app "$app" --arg repo "$repo" --argjson envs "$envs" --argjson previews "$previews" \
+        --argjson last "$last" --arg last_env "$last_env" --argjson mem "${MEM[$app]:-0}" --argjson db "${dbsize:-0}" \
+        '{app:$app, repo:$repo, registered:($repo != ""), environments:$envs, previews:$previews,
+          last_deploy:(if $last > 0 then ($last | todate) else null end), last_env:$last_env, memory_bytes:$mem, db_bytes:$db}')")
+    done
+    json=$(printf '%s\n' "${rows[@]:-}" | jq -cs '[.[] | select(. != null)]')
+    if [[ ${1:-} == --json ]]; then echo "$json"; exit 0; fi
+    printf '%-22s %-30s %5s %8s %-26s %9s %9s\n' APP REPO ENVS PREVIEWS "LAST DEPLOY" MEMORY DB
+    jq -r '.[] | [.app, (if .registered then .repo else "(not registered)" end), .environments, .previews,
+                   (((.last_deploy // "-")[0:16] | sub("T"; " ")) + " " + .last_env), .memory_bytes, .db_bytes] | @tsv' <<<"$json" |
+      while IFS=$'\t' read -r a r e p l m b; do
+        printf '%-22s %-30s %5s %8s %-26s %9s %9s\n' "$a" "${r:0:30}" "$e" "$p" "${l:0:26}" \
+          "$(numfmt --to=iec "$m")" "$(numfmt --to=iec "$b")"
+      done
+    echo; echo "previews: $(count_previews)/$MAX_PREVIEWS on this server"
     ;;
 
   *) die "unknown action: $action" ;;

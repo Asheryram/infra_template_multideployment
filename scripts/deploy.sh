@@ -9,6 +9,7 @@
 # Each service in infra.yml gets its own host:
 #   service 'web' or 'app' -> <app>[-<env>].<DOMAIN>
 #   any other name         -> <svcname>-<app>[-<env>].<DOMAIN>
+# shellcheck disable=SC2034  # read by lib/common.sh
 SCRIPT_NAME=deploy
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 source "$INFRA_ROOT/scripts/lib/db.sh"
@@ -310,9 +311,11 @@ done < <(grep -v '^HIDE|' <<<"$LINKS" || true)
 
 
 # ----------------------------------------------------------------------------- databases
-# Databases declared in infra.yml are NOT created here. They are created on demand
+# Databases declared in infra.yml are normally NOT created here. They are created on demand
 # (console button / `infra db create`). A database that has been created gets its role and
 # password re-synced and its URL injected into the declaring service; the rest are reported.
+# Exception: a database whose `auto_create:` lists this environment's class (never prod) is created
+# on its first deploy — previews from the app's sanitised seed template — unless it was wiped on purpose.
 
 USES_PG=false
 ALL_DBS=()
@@ -320,10 +323,20 @@ PENDING_DBS=()
 declare -A DB_NAMES  # svc -> space-separated "inject_as=url" pairs
 
 declared=$(declared_dbs "$DEPLOY_DIR" "$APP" "$ENV_NAME") || die "failed to read databases from infra.yml"
+n_declared=$(grep -c . <<< "$declared" || true)
 # Rows are read from fd 3, never from stdin: psql_admin runs `docker exec -i`, which reads stdin and would swallow the
 # remaining rows (an app with two declared databases only ever got its first one).
-while IFS='|' read -r -u 3 id svc inject_as db_name fixed_pw; do
+while IFS='|' read -r -u 3 id svc inject_as db_name fixed_pw auto_classes; do
   [[ -n $id ]] || continue
+  if ! db_is_created "$STACK_DIR" "$db_name" && db_auto_wanted "$auto_classes" "$CLASS" \
+     && [[ ! -e $STACK_DIR/.db_wiped_$db_name ]]; then
+    if pg_running; then
+      log "auto_create: creating $id for $CLASS"
+      db_provision_declared "$STACK_DIR" "$APP" "$ENV_NAME" "$id" "$db_name" "$fixed_pw" "$n_declared"
+    else
+      warn "auto_create: postgres is not running, $id stays pending"
+    fi
+  fi
   if ! db_is_created "$STACK_DIR" "$db_name"; then
     PENDING_DBS+=("$id")
     continue
@@ -359,10 +372,14 @@ for svc in "${SERVICES[@]}"; do
       echo "GIT_BRANCH=$BRANCH"
       echo "GIT_COMMIT=$COMMIT"
 
-      # inject DB URLs declared in infra.yml
+      mapfile -t var_files < <(runtime_var_files "$DEPLOY_DIR" "$APP" "$ENV_NAME" "$svc")
+
+      # inject DB URLs declared in infra.yml — unless a variable sets the same key (e.g. after `infra db move`
+      # to Neon), which then wins outright instead of relying on duplicate-key order in the env file
       if [[ -n ${DB_NAMES[$svc]:-} ]]; then
         echo "# --- injected databases"
         for pair in ${DB_NAMES[$svc]}; do
+          if grep -qs "^${pair%%=*}=" "${var_files[@]}"; then echo "# ${pair%%=*}: set by a variable, not injected"; continue; fi
           echo "$pair"
         done
       fi
@@ -375,22 +392,19 @@ for svc in "${SERVICES[@]}"; do
         echo "$key=${!var}"
       done
 
-      cat_existing \
-        "$DEPLOY_DIR/env/common.env"        \
-        "$DEPLOY_DIR/env/$CLASS.env"        \
-        "$DEPLOY_DIR/env/$CLASS.$svc.env"   \
-        "$SECRETS_ROOT/$APP/common.env"     \
-        "$SECRETS_ROOT/$APP/$CLASS.env"     \
-        "$SECRETS_ROOT/$APP/$CLASS.$svc.env"
-      if [[ $ENV_NAME != "$CLASS" ]]; then
-        cat_existing \
-          "$SECRETS_ROOT/$APP/$ENV_NAME.env" \
-          "$SECRETS_ROOT/$APP/$ENV_NAME.$svc.env"
-      fi
+      cat_existing "${var_files[@]}"
     } > "$out.tmp"
   )
   mv "$out.tmp" "$out"
 done
+
+# A preview runs code from a pull request. It must never be handed a connection to a prod database.
+if [[ $CLASS == preview ]]; then
+  leak=$(preview_prod_db_refs "$STACK_DIR"/runtime/*.env) || true
+  [[ -z $leak ]] || die "refusing to deploy a preview with a variable that points at a prod database ($leak). Previews \
+get preview databases (auto_create) or a seed copy (infra db seed / infra db template). Set ALLOW_PREVIEW_PROD_DB=true in \
+the inventory only if you really mean it."
+fi
 
 # ----------------------------------------------------------------------------- required variables
 
@@ -509,7 +523,7 @@ load_stack "$APP" "$ENV_NAME"
 
 # ----------------------------------------------------------------------------- network + pull
 
-if [[ $USES_PG == true ]] || grep -qs "@$PG_CONTAINER[:/]" "$STACK_DIR"/runtime/*.env; then
+if [[ $USES_PG == true ]] || grep -qs "@${PG_CONTAINER}[:/]" "$STACK_DIR"/runtime/*.env; then
   USES_PG=true
 fi
 ensure_stack_network "$STACK_NETWORK" "$APP" "$ENV_NAME" "$USES_PG"
@@ -541,15 +555,17 @@ if [[ -n ${MIGRATE_CMD:-} ]]; then
   svc=${MIGRATE_SERVICE:-${SERVICES[-1]}}
   if [[ $ENV_NAME != prod && -n ${BACKUP_DIR:-} ]]; then
     snap_dir="$BACKUP_DIR/pre-migrate"; mkdir -p "$snap_dir"; chmod 700 "$snap_dir"
-    snap="$snap_dir/$STACK-$TAG.dump"
-    db_name=$(db_ident "${APP}_${ENV_NAME}")
-    if docker exec "$PG_CONTAINER" pg_dump -U postgres -Fc "$db_name" > "$snap" 2>/dev/null; then
-      log "pre-migration snapshot: $snap"
-      find "$snap_dir" -name "$STACK-*.dump" -mtime +3 -delete 2>/dev/null || true
-    else
-      warn "pre-migration snapshot failed — continuing"
-      rm -f "$snap"
-    fi
+    # One snapshot per database this environment created (names are <app>_<env>_<service>_<var>).
+    for db_name in "${ALL_DBS[@]}"; do
+      snap="$snap_dir/$STACK-$TAG-$db_name.dump"
+      if docker exec "$PG_CONTAINER" pg_dump -U postgres -Fc "$db_name" > "$snap" 2>/dev/null; then
+        log "pre-migration snapshot: $snap"
+      else
+        warn "pre-migration snapshot of $db_name failed — continuing"
+        rm -f "$snap"
+      fi
+    done
+    find "$snap_dir" -name "$STACK-*.dump" -mtime +3 -delete 2>/dev/null || true
   fi
   log "running migrations: $MIGRATE_CMD"
   if ! "${COMPOSE[@]}" run --rm --no-deps -T --label traefik.enable=false \
@@ -566,7 +582,7 @@ plain_up() {
        --wait-timeout "${DEPLOY_WAIT_TIMEOUT:-180}"; then
     "${COMPOSE[@]}" ps -a || true
     "${COMPOSE[@]}" logs --no-color --tail 100 || true
-    alert "deploy FAILED for $STACK ($TAG)"
+    alert "deploy FAILED for $STACK ($TAG)"   # the old version keeps serving, so not urgent
     die "containers did not become healthy within ${DEPLOY_WAIT_TIMEOUT:-180}s"
   fi
 }
@@ -696,7 +712,7 @@ if [[ $STRATEGY == rolling ]]; then roll_out; else plain_up; fi
 wait_routed() {
   local host=$1 path=${2:-/} scheme=https i out
   [[ $ROUTER_TLS == true ]] || scheme=http
-  for i in $(seq 1 30); do
+  for _ in $(seq 1 30); do
     if out=$(docker exec infra-traefik wget -q -O /dev/null --no-check-certificate \
                --header "Host: $host" "$scheme://127.0.0.1:443$path" 2>&1); then return 0; fi
     [[ $out == *" 404"* ]] || return 0
@@ -737,4 +753,28 @@ mv "$tmp" "$STACK_DIR/meta.env"
 
 log "OK  $STACK is live at $URL"
 [[ -z ${GITHUB_OUTPUT:-} ]] || echo "url=$URL" >> "$GITHUB_OUTPUT"
+
+# ----------------------------------------------------------------------------- post-deploy check
+# `check:` in infra.yml: a one-off container of one service, on this environment's private network, runs a command
+# against the live services (e.g. an end-to-end suite). It reaches them directly (INFRA_CHECK_URL_<SERVICE>), not
+# through the login gate. The result is reported, never rolled back: the deploy itself already succeeded.
+if [[ -n ${CHECK_CMD:-} && ,${CHECK_ON:-preview}, == *,"$CLASS",* ]]; then
+  csvc=${CHECK_SERVICE:-${SERVICES[0]}}
+  cenv=(-e "INFRA_CHECK=1" -e "INFRA_PUBLIC_URL=$URL")
+  for svc in "${SERVICES[@]}"; do
+    S=${svc^^}; S=${S//-/_}
+    cenv+=(-e "INFRA_CHECK_URL_${S}=http://${svc}:${SVC_PORT[$svc]}")
+  done
+  log "post-deploy check: running '$CHECK_CMD' in $csvc (timeout ${CHECK_TIMEOUT:-300}s)"
+  if timeout "${CHECK_TIMEOUT:-300}" "${COMPOSE[@]}" run --rm --no-deps -T --label traefik.enable=false "${cenv[@]}" \
+       "$csvc" sh -c "$CHECK_CMD"; then
+    CHECK_STATUS=passed
+  else
+    CHECK_STATUS=failed
+    alert_throttled "check-$STACK" "post-deploy check FAILED for $STACK ($TAG)"
+  fi
+  log "post-deploy check $CHECK_STATUS"
+  write_kv "$STACK_DIR/meta.env" CHECK_STATUS "$CHECK_STATUS"
+  [[ -z ${GITHUB_OUTPUT:-} ]] || echo "check=$CHECK_STATUS" >> "$GITHUB_OUTPUT"
+fi
 echo "$URL"

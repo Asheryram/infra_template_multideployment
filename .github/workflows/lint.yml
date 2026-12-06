@@ -20,6 +20,29 @@ jobs:
       - name: Validate infra resource policy
         run: bash local/test-resource-limits.sh
 
+  unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: pip install hypothesis
+      - name: Shell unit tests
+        run: |
+          bash local/test-db-loops.sh
+          bash local/test-resource-limits.sh
+          bash local/test-preview-containment.sh
+      - name: Console unit tests
+        run: |
+          python3 local/test_console_access.py
+          python3 local/test_console_db_transfer.py
+          python3 local/test_console_injected_dbs.py
+          python3 local/test_policy.py
+      - name: Property tests (links and manifests)
+        run: python3 local/fuzz_test.py
+
   compose:
     runs-on: ubuntu-latest
     steps:
@@ -30,6 +53,19 @@ jobs:
           POSTGRES_PASSWORD: dummy
           DOMAIN: example.test
           COMPOSE_PROFILES: metrics,local-registry
+          # what platform.sh exports on a real server; dummy values are enough to validate the file
+          AUTHENTIK_POSTGRES_PASSWORD: dummy
+          AUTHENTIK_SECRET_KEY: dummy
+          DEPLOY_UID: "1000"
+          DEPLOY_GID: "1000"
+          DOCKER_SOCKET_GID: "999"
+          INFRA_ROOT: /opt/infra
+          SECRETS_ROOT: /etc/infra/secrets
+          DEPLOY_ROOT: /srv/deployments
+          BACKUP_DIR: /srv/backups
+          STATE_DIR: /var/lib/infra
+          LOG_DIR: /var/log/infra
+          LOCK_DIR: /run/lock/infra
         run: docker compose -f platform/docker-compose.yml config --quiet
       - name: Validate infra.yml examples
         run: |

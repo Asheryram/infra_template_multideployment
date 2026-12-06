@@ -22,6 +22,7 @@ bad()  { echo "  FAIL  $*"; fail=$((fail + 1)); }
 step() { echo; echo "== $*"; }
 
 http_code() { curl -sk -o /dev/null -w '%{http_code}' "$@"; }
+# shellcheck source=/dev/null
 meta()      { ( . "$DEPLOY_ROOT/$1/$2/meta.env"; printf '%s' "${!3}" ); }
 DEPLOY_ROOT=${DEPLOY_ROOT:-/srv/deployments}
 

@@ -38,7 +38,7 @@ services:
     health_path: /api/health
     required_env: [JWT_SECRET]          # deploy is blocked until set
     databases:
-      - inject_as: DATABASE_URL         # created + injected automatically
+      - inject_as: DATABASE_URL         # injected once created; auto_create: [preview] creates it per PR
   web:
     image: ghcr.io/your-org/myapp-web
     port: 80
@@ -46,7 +46,7 @@ services:
 ```
 
 Service fields: `image`, `port`, `health_path`, `build_context`, `dockerfile`, `required_env`, `databases`,
-`host.<class>`, `extra_middlewares`. Top level: `name`, `services`, `migrate`, `max_previews_per_app`, `environments`.
+`host.<class>`, `extra_middlewares` (and per database: `inject_as`, `password`, `auto_create`). Top level: `name`, `services`, `migrate`, `check`, `max_previews_per_app`, `environments`.
 Anything else is rejected.
 
 ### URLs

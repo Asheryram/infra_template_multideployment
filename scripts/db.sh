@@ -14,11 +14,27 @@
 #   infra db psql     <app> <env> [--db <id>]
 #   infra db dump     <app> <env> [out-file] [--db <id>]
 #   infra db restore  <app> <env> <dump-file> [--db <id>] [--i-really-mean-prod]   OVERWRITES that database's data
-#   infra db template <app> <dump-file>            set the seed previews are cloned from
-#   infra db drop-template <app>
+#   infra db seed     <app> <target-env> --from <source-env> [--db <id>] [--allow-prod] [--yes]
+#                                                  copy one environment's data into another (streamed, no file)
+#   infra db move <app> <env> --to-url-file <file> [--db <id>] [--key <VAR>] [--yes] [--force]
+#                                                  move a database to an external Postgres (e.g. Neon): stops the
+#                                                  environment, copies the data, checks it, points <VAR> at the new
+#                                                  URL and redeploys. The old database is kept for rollback.
+#   infra db restore-drill [--all]                  restore the newest backup of every prod database into a scratch
+#                                                  database, compare it with the live one, drop it; alerts on failure.
+#                                                  Uses the newest restic snapshot when RESTIC_REPOSITORY is set
+#                                                  (that is the copy you would really restore from). --all: staging too.
+#   infra db template <app> <dump-file> [--db <id>]  set the seed new previews are cloned from
+#   infra db template <app> --from <env> --scrub <file.sql> [--check <file.sql>] [--db <id>] [--allow-prod]
+#                                                  build it from a live environment, sanitised and checked first
+#   infra db drop-template <app> [--db <id>]
+#
+# A template without --db applies only to apps that declare exactly one database; with several, give
+# each one its own (--db <service>:<inject_as>) so a database is never cloned from another one's data.
 #
 # After create/wipe, apply with `infra redeploy <app> <env>` (the console does this for you).
 # The template must come from a SANITISED dump (no real user data).
+# shellcheck disable=SC2034  # read by lib/common.sh
 SCRIPT_NAME=db
 # shellcheck source=lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
@@ -81,7 +97,7 @@ case $action in
   info)
     app=${1:?app}; env=${2:?env}; need_stack "$app" "$env"
     rows=$(declared_of "$app" "$env"); items=()
-    while IFS='|' read -r -u 3 id svc inject name fixed; do
+    while IFS='|' read -r -u 3 id svc inject name fixed _auto; do
       [[ -n $id ]] || continue
       created=false; exists=false wiped=false; size=""
       db_is_created "$SD" "$name" && created=true
@@ -104,12 +120,13 @@ case $action in
     app=${1:?app}; env=${2:?env}; need_stack "$app" "$env"
     rows=$(declared_of "$app" "$env"); n=0
     [[ -n $rows ]] || die "infra.yml declares no databases for $app"
-    while IFS='|' read -r -u 3 id svc inject name fixed; do
+    ndecl=$(grep -c . <<< "$rows")
+    while IFS='|' read -r -u 3 id svc inject name fixed _auto; do
       [[ -n $id ]] || continue
       [[ -z $DBID || $DBID == "$id" ]] || continue
       if [[ -z $DBID ]] && db_is_created "$SD" "$name"; then continue; fi    # all: only the missing ones
       log "creating $id → $name"
-      db_provision "$SD" "$name" "$fixed" "$(env_class "$env")"
+      db_provision_declared "$SD" "$app" "$env" "$id" "$name" "$fixed" "$ndecl"
       n=$((n + 1))
     done 3<<< "$rows"
     (( n )) || { [[ -z $DBID ]] && { log "all declared databases already exist"; exit 0; }; die "no declared database '$DBID'"; }
@@ -122,7 +139,7 @@ case $action in
     if [[ $env == prod && ${3:-} != --i-really-mean-prod ]]; then die "refusing to wipe prod without --i-really-mean-prod"; fi
     acquire_lock "$(stack_name "$app" "$env")"
     rows=$(declared_of "$app" "$env"); n=0
-    while IFS='|' read -r -u 3 id svc inject name fixed; do
+    while IFS='|' read -r -u 3 id svc inject name fixed _auto; do
       [[ -n $id ]] || continue
       [[ -z $DBID || $DBID == "$id" ]] || continue
       db_is_created "$SD" "$name" || continue
@@ -194,24 +211,216 @@ case $action in
       --no-owner --role="$db" < "$file"
     ;;
 
+  seed)
+    # Copy one environment's data into another of the same app, streamed: pg_dump | pg_restore, no file
+    # ever touches the disk. Runs in one transaction, so a failure leaves the target as it was.
+    app=${1:?app}; env=${2:?target env}; shift 2; need_stack "$app" "$env"
+    from="" allow_prod=false yes=false
+    while (( $# )); do
+      case $1 in
+        --from)       from=${2:?--from needs a source environment}; shift 2 ;;
+        --allow-prod) allow_prod=true; shift ;;
+        --yes)        yes=true; shift ;;
+        *) die "unknown option $1" ;;
+      esac
+    done
+    [[ -n $from ]] || die "--from <source-env> is required"
+    validate_name env "$from"
+    [[ $from != "$env" ]] || die "source and target are the same environment"
+    [[ $env != prod ]] || die "refusing to seed INTO prod — use 'infra db restore' with --i-really-mean-prod if you really mean it"
+    if [[ $from == prod && $allow_prod != true ]]; then
+      die "the source is PROD (real user data) — add --allow-prod if you really mean it; prefer a sanitised template (infra db template)"
+    fi
+    [[ -d $(stack_dir "$app" "$from") ]] || die "$app/$from is not deployed"
+
+    src=$(db_name_of "$app" "$from")
+    [[ -n $DBID ]] || DBID=$(pick_row "$app" "$from" | cut -d'|' -f1)   # same database on both sides
+    trow=$(pick_row "$app" "$env") || die "$app/$env does not declare $DBID"
+    IFS='|' read -r _ _ _ dst _ <<< "$trow"
+    db_is_created "$SD" "$dst" || die "database $DBID of $app/$env is not created — create it first (infra db create $app $env --db $DBID)"
+    db_exists "$src" || die "source database $src is missing in postgres"
+    db_exists "$dst" || die "target database $dst is missing in postgres — redeploy $app/$env"
+
+    if [[ $yes != true ]]; then
+      [[ -t 0 ]] || die "this replaces all data in $app/$env ($DBID) — pass --yes to confirm non-interactively"
+      read -r -p "Replace ALL data in $app/$env ($DBID) with $app/$from? Type '$app/$env' to confirm: " answer
+      [[ $answer == "$app/$env" ]] || die "not confirmed"
+    fi
+
+    acquire_lock "$(stack_name "$app" "$env")"
+    log "AUDIT seed $app/$env ($DBID) from $app/$from by ${SUDO_USER:-${USER:-unknown}}"
+    docker exec "$PG_CONTAINER" pg_dump -U postgres -Fc "$src" \
+      | docker exec -i "$PG_CONTAINER" pg_restore -U postgres -d "$dst" --clean --if-exists \
+          --no-owner --role="$dst" --single-transaction --exit-on-error \
+      || die "seed failed — $app/$env was left unchanged"
+    log "seeded $app/$env ($DBID) from $app/$from — restart the app if it caches data: infra redeploy $app $env"
+    ;;
+
+  move)
+    app=${1:?app}; env=${2:?env}; shift 2; need_stack "$app" "$env"
+    urlfile="" key="" yes=false force=false
+    while (( $# )); do
+      case $1 in
+        --to-url-file) urlfile=${2:?--to-url-file needs a file}; shift 2 ;;
+        --key)         key=${2:?--key needs a variable name}; shift 2 ;;
+        --yes)         yes=true; shift ;;
+        --force)       force=true; shift ;;
+        *) die "unknown option $1" ;;
+      esac
+    done
+    [[ -f $urlfile ]] || die "--to-url-file <file>: a file holding the new connection string (kept off the command line)"
+    PGURL=$(tr -d '[:space:]' < "$urlfile"); export PGURL
+    [[ $PGURL =~ ^postgres(ql)?://[^@/]+@[^/]+/[^?]+ ]] || die "the file must hold a postgres://user:password@host/dbname URL"
+    [[ $PGURL != *"@$PG_CONTAINER"* ]] || die "that URL is the shared Postgres; move is for an external database"
+    row=$(pick_row "$app" "$env") || die "$app/$env has no ${DBID:-created} database"
+    IFS='|' read -r id _ inject src _ <<< "$row"
+    key=${key:-$inject}; [[ $key =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || die "bad --key"
+    db_is_created "$SD" "$src" && db_exists "$src" || die "$id of $app/$env is not created — nothing to move"
+    host=${PGURL#*@}; host=${host%%/*}
+    if [[ $yes != true ]]; then
+      [[ -t 0 ]] || die "this stops $app/$env while its data is copied — pass --yes to confirm non-interactively"
+      read -r -p "Stop $app/$env, copy $id to $host and switch $key to it? Type '$app/$env' to confirm: " answer
+      [[ $answer == "$app/$env" ]] || die "not confirmed"
+    fi
+    log "checking the target ($host)"
+    tables=$(pg_client sh -c 'psql "$PGURL" -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('"'pg_catalog','information_schema'"')"') \
+      || die "cannot connect to $host — check the URL, sslmode=require, and that this server may reach it"
+    [[ $tables == 0 || $force == true ]] || die "the target already has $tables table(s); --force to restore over it"
+
+    acquire_lock "$(stack_name "$app" "$env")"
+    log "AUDIT move $app/$env $id to $host by ${SUDO_USER:-${USER:-unknown}}"
+    load_stack "$app" "$env"
+    log "stopping $app/$env so no write is lost during the copy"
+    "${COMPOSE[@]}" stop --timeout 30
+    restart_old() { warn "$1 — starting $app/$env again on its old database"; "${COMPOSE[@]}" start || true; die "$1"; }
+    docker exec "$PG_CONTAINER" pg_dump -U postgres -Fc "$src" \
+      | pg_client sh -c 'pg_restore --no-owner --no-privileges --exit-on-error --single-transaction -d "$PGURL"' \
+      || restart_old "copy to $host failed (the target is unchanged: one transaction)"
+    count() { echo "SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema')"; }
+    a=$(PGDB=$src sql_scalar "$(count)")
+    b=$(pg_client sh -c "psql \"\$PGURL\" -tAc \"$(count)\"") || restart_old "could not read back from $host"
+    [[ $a == "$b" ]] || restart_old "table count differs after the copy ($a here, $b there)"
+    set_var "$app" "$env" "$key" "$PGURL"
+    log "$key of $app/$env now points at $host ($b tables); redeploying"
+    run_clean "$INFRA_ROOT/scripts/deploy.sh" --app "$app" --env "$env" --redeploy || die "redeploy failed — run: infra redeploy $app $env"
+    log "moved. The old database $src is kept: to roll back, remove $key from the $env scope and redeploy;"
+    log "once you are sure, drop it with: infra db wipe $app $env --db $id${env:+$([[ $env == prod ]] && echo ' --i-really-mean-prod')}"
+    ;;
+
+  restore-drill)
+    classes='_prod_'; [[ ${1:-} == --all ]] && classes='_prod_|_staging_'
+    enable_file_log
+    work=$(mktemp -d); scratch="infra_drill_$$"
+    cleanup_drill() { rm -rf "$work"; psql_admin -c "DROP DATABASE IF EXISTS \"$scratch\" WITH (FORCE)" >/dev/null 2>&1 || true; }
+    trap cleanup_drill EXIT
+    if [[ -n ${RESTIC_REPOSITORY:-} ]]; then
+      export RESTIC_REPOSITORY RESTIC_PASSWORD
+      log "restoring the newest restic snapshot (tag $SERVER_NAME) into a temporary folder"
+      restic restore latest --tag "$SERVER_NAME" --target "$work" >/dev/null || { alert "restore drill FAILED: restic restore"; die "restic restore failed"; }
+      src=$(find "$work" -name globals.sql -printf '%h\n' | sort | tail -1)
+    else
+      warn "RESTIC_REPOSITORY not set — drilling the local copy only (it dies with this server)"
+      src=$(find "$BACKUP_DIR" -mindepth 1 -maxdepth 1 -type d -name '20*' | sort | tail -1)
+    fi
+    [[ -n $src && -d $src ]] || { alert "restore drill FAILED: no backup found"; die "no backup found"; }
+    log "drilling backup $(basename "$src")"
+    ok=0 bad=0 n=0
+    tables_of() { PGDB=$1 sql_scalar "SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema')"; }
+    rows_of()   { PGDB=$1 sql_scalar "SELECT coalesce(sum(n_live_tup),0) FROM pg_stat_user_tables"; }
+    for dump in "$src"/*.dump; do
+      db=$(basename "$dump" .dump)
+      [[ $db =~ $classes ]] || continue
+      n=$((n + 1))
+      psql_admin -c "DROP DATABASE IF EXISTS \"$scratch\" WITH (FORCE)" >/dev/null 2>&1
+      psql_admin -c "CREATE DATABASE \"$scratch\"" >/dev/null
+      if ! docker exec -i "$PG_CONTAINER" pg_restore -U postgres -d "$scratch" --no-owner --no-privileges --exit-on-error < "$dump" 2>"$work/err"; then
+        bad=$((bad + 1)); warn "$db: restore FAILED: $(tail -1 "$work/err")"; continue
+      fi
+      PGDB=$scratch psql_admin -c "ANALYZE" >/dev/null
+      t=$(tables_of "$scratch"); r=$(rows_of "$scratch")
+      if (( t == 0 )); then bad=$((bad + 1)); warn "$db: restored, but it has no tables"; continue; fi
+      if db_exists "$db"; then
+        lt=$(tables_of "$db")
+        [[ $lt == "$t" ]] || warn "$db: $t tables in the backup, $lt live (schema changed since the backup?)"
+      fi
+      ok=$((ok + 1)); log "$db: OK ($t tables, ~$r rows)"
+    done
+    mkdir -p "$STATE_DIR"
+    printf 'DRILL_AT=%s\nDRILL_BACKUP=%s\nDRILL_OK=%s\nDRILL_FAILED=%s\n' "$(date -u +%FT%TZ)" "$(basename "$src")" "$ok" "$bad" > "$STATE_DIR/restore-drill.env"
+    (( n )) || { warn "no prod databases in that backup — nothing to drill"; exit 0; }
+    if (( bad )); then alert "restore drill FAILED for $bad of $n database(s) from backup $(basename "$src")"; die "restore drill FAILED ($bad of $n)"; fi
+    log "restore drill OK: $ok database(s) from backup $(basename "$src")"
+    ;;
+
   template)
-    app=${1:?app}; file=${2:?dump file required}
-    validate_name app "$app"
-    [[ -f $file ]] || die "no such file: $file"
-    tpl=$(db_template_name "$app"); owner=$(db_template_owner "$app")
+    # The seed new previews are cloned from. Either a dump file you sanitised yourself, or built here from a live
+    # environment: copied into a scratch database, scrubbed with your SQL, checked, and only then promoted.
+    # The old template stays in place until the new one is complete.
+    app=${1:?app}; shift; validate_name app "$app"
+    file="" from="" scrub="" check="" no_scrub=false allow_prod=false
+    while (( $# )); do
+      case $1 in
+        --from)       from=${2:?--from needs an environment}; shift 2 ;;
+        --scrub)      scrub=${2:?--scrub needs a .sql file}; shift 2 ;;
+        --check)      check=${2:?--check needs a .sql file}; shift 2 ;;
+        --no-scrub)   no_scrub=true; shift ;;
+        --allow-prod) allow_prod=true; shift ;;
+        -*)           die "unknown option $1" ;;
+        *)            [[ -z $file ]] || die "one dump file only"; file=$1; shift ;;
+      esac
+    done
+    [[ -n $file || -n $from ]] || die "give a dump file, or --from <env> --scrub <file.sql>"
+    [[ -z $file || -z $from ]] || die "give a dump file OR --from, not both"
+    if [[ -n $DBID ]]; then
+      [[ -d $DEPLOY_ROOT/$app ]] || warn "$app has no deployed environment yet; --db $DBID is not checked against infra.yml"
+    fi
+    tpl=$(db_template_name "$app" "$DBID"); owner=$(db_template_owner "$app" "$DBID"); new="${tpl}_new"
     if ! role_exists "$owner"; then psql_admin -c "CREATE ROLE \"$owner\" NOLOGIN"; fi
+    psql_admin -c "DROP DATABASE IF EXISTS \"$new\" WITH (FORCE)" >/dev/null 2>&1
+    trap 'psql_admin -c "DROP DATABASE IF EXISTS \"$new\" WITH (FORCE)" >/dev/null 2>&1 || true' EXIT
+    psql_admin -c "CREATE DATABASE \"$new\" OWNER \"$owner\""
+    if [[ -n $file ]]; then
+      [[ -f $file ]] || die "no such file: $file"
+      docker exec -i "$PG_CONTAINER" pg_restore -U postgres -d "$new" --no-owner --role="$owner" --exit-on-error < "$file"
+    else
+      validate_name env "$from"
+      [[ -d $(stack_dir "$app" "$from") ]] || die "$app/$from is not deployed"
+      if [[ $from == prod ]]; then
+        [[ $allow_prod == true ]] || die "the source is PROD (real user data) — add --allow-prod, and a --scrub file is required"
+        [[ -n $scrub ]] || die "a template built from prod must be scrubbed: --scrub <file.sql>"
+      fi
+      [[ -n $scrub || $no_scrub == true ]] || die "say how to sanitise it: --scrub <file.sql> (or --no-scrub if $from holds no real data)"
+      [[ -z $scrub || -f $scrub ]] || die "no such file: $scrub"
+      [[ -z $check || -f $check ]] || die "no such file: $check"
+      src=$(db_name_of "$app" "$from")
+      log "AUDIT template $app${DBID:+ ($DBID)} from $app/$from by ${SUDO_USER:-${USER:-unknown}}${scrub:+, scrubbed with $(basename "$scrub")}"
+      docker exec "$PG_CONTAINER" pg_dump -U postgres -Fc "$src" \
+        | docker exec -i "$PG_CONTAINER" pg_restore -U postgres -d "$new" --no-owner --role="$owner" --exit-on-error \
+        || die "copying $app/$from failed — the current template was left unchanged"
+      if [[ -n $scrub ]]; then
+        log "scrubbing with $scrub"
+        # runs as the template's owner, so anything it creates belongs to the previews that clone it
+        { printf 'SET ROLE "%s";\n' "$owner"; cat "$scrub"; } | PGDB=$new psql_admin --single-transaction >/dev/null || die "the scrub SQL failed — the current template was left unchanged"
+      fi
+    fi
+    if [[ -n $check ]]; then
+      # The check query returns rows that must NOT be in a template (e.g. real-looking emails). Any row fails it.
+      leftovers=$(PGDB=$new psql_admin -tA < "$check" | grep -c . || true)
+      (( leftovers == 0 )) || die "the check found $leftovers row(s) that should have been scrubbed — the current template was left unchanged"
+      log "check passed: no rows from $(basename "$check")"
+    fi
     psql_admin -c "DROP DATABASE IF EXISTS \"$tpl\" WITH (FORCE)"
-    psql_admin -c "CREATE DATABASE \"$tpl\" OWNER \"$owner\""
-    docker exec -i "$PG_CONTAINER" pg_restore -U postgres -d "$tpl" --no-owner --role="$owner" < "$file"
+    psql_admin -c "ALTER DATABASE \"$new\" RENAME TO \"$tpl\""
     psql_admin -c "ALTER DATABASE \"$tpl\" WITH ALLOW_CONNECTIONS false"
-    log "template $tpl ready — new previews of $app will be cloned from it"
+    trap - EXIT
+    log "template $tpl ready — new previews of $app${DBID:+ ($DBID)} will be cloned from it"
     ;;
 
   drop-template)
     app=${1:?app}; validate_name app "$app"
-    tpl=$(db_template_name "$app")
+    tpl=$(db_template_name "$app" "$DBID")
     psql_admin -c "DROP DATABASE IF EXISTS \"$tpl\" WITH (FORCE)"
-    owner=$(db_template_owner "$app")
+    owner=$(db_template_owner "$app" "$DBID")
     if role_exists "$owner"; then psql_admin -c "DROP ROLE \"$owner\""; fi
     ;;
 

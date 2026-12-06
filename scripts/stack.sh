@@ -7,6 +7,7 @@
 #   infra exec    <app> <env> <service> [cmd...]  default cmd: sh
 #   infra config  <app> <env>                     print the fully resolved compose file
 #   infra env     <app> <env> [component]         show generated runtime env (secrets masked)
+# shellcheck disable=SC2034  # read by lib/common.sh
 SCRIPT_NAME=stack
 # shellcheck source=lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"

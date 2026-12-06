@@ -5,6 +5,7 @@
 #   infra destroy --app <app> --env prod --i-really-mean-prod
 #
 # Refused while another environment's variables still point at this environment's database.
+# shellcheck disable=SC2034  # read by lib/common.sh
 SCRIPT_NAME=destroy
 # shellcheck source=lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
@@ -54,11 +55,7 @@ for DB_NAME in "${DB_NAMES[@]}"; do
 done
 
 # Only ever drop the database this environment OWNS (never a shared/external one).
-BRANCH=""
 if [[ -f $STACK_DIR/stack.env ]]; then
-  if [[ -f $STACK_DIR/meta.env ]]; then
-    BRANCH=$(meta_get "$STACK_DIR/meta.env" BRANCH)
-  fi
   load_stack "$APP" "$ENV_NAME"
   log "stopping $STACK"
   "${COMPOSE[@]}" down --volumes --remove-orphans --timeout 30 || warn "compose down reported errors"

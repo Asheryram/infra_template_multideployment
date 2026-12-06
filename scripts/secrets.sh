@@ -7,6 +7,7 @@
 #
 # Files live in $SECRETS_ROOT/<app>/<name>.env (root:deploy 0660) and are merged
 # into the container env on the next deploy. Apply now with: infra redeploy <app> <env>
+# shellcheck disable=SC2034  # read by lib/common.sh
 SCRIPT_NAME=secrets
 # shellcheck source=lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"

@@ -87,7 +87,10 @@ EOF
 # ── Step 2: build ───────────────────────────────────────────────────────────────
 build)
   [[ -f $STATE_FILE ]] || { echo "run 'plan' first"; exit 1; }
-  set -a; . "$STATE_FILE"; set +a
+  set -a
+  # shellcheck source=/dev/null
+  . "$STATE_FILE"
+  set +a
   [[ $ACTION == deploy ]] || { echo "action is '$ACTION' — nothing to build"; exit 0; }
   echo "── build ─────────────────────────────────────────"
   for entry in $MATRIX; do
@@ -104,7 +107,10 @@ build)
 # ── Step 3a: deploy ─────────────────────────────────────────────────────────────
 deploy)
   [[ -f $STATE_FILE ]] || { echo "run 'plan' first"; exit 1; }
-  set -a; . "$STATE_FILE"; set +a
+  set -a
+  # shellcheck source=/dev/null
+  . "$STATE_FILE"
+  set +a
   [[ -n $INFRA_WEBHOOK_SECRET ]] || { echo "project $APP is not registered — add it in the console first"; exit 1; }
   echo "── deploy ────────────────────────────────────────"
   echo "  app : $APP  env : $ENV_NAME  tag : $TAG"
@@ -117,7 +123,10 @@ deploy)
 # ── Step 3b: destroy ────────────────────────────────────────────────────────────
 destroy)
   [[ -f $STATE_FILE ]] || { echo "run 'plan' first"; exit 1; }
-  set -a; . "$STATE_FILE"; set +a
+  set -a
+  # shellcheck source=/dev/null
+  . "$STATE_FILE"
+  set +a
   [[ -n $INFRA_WEBHOOK_SECRET ]] || { echo "project $APP is not registered — add it in the console first"; exit 1; }
   echo "── destroy ───────────────────────────────────────"
   echo "  app : $APP  env : $ENV_NAME"

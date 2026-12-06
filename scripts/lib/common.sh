@@ -8,6 +8,7 @@ shopt -s nullglob
 INFRA_ROOT="${INFRA_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 INFRA_ENV_FILE="${INFRA_ENV_FILE:-/etc/infra/infra.env}"
 INFRA_SECRETS_FILE="${INFRA_SECRETS_FILE:-/etc/infra/platform.secrets.env}"
+# shellcheck disable=SC2034  # read by lib/common.sh
 SCRIPT_NAME="${SCRIPT_NAME:-$(basename "${0%.sh}")}"
 
 # --------------------------------------------------------------------------- logging
@@ -15,6 +16,7 @@ SCRIPT_NAME="${SCRIPT_NAME:-$(basename "${0%.sh}")}"
 log()  { printf '%s [%s] %s\n' "$(date -u +%FT%TZ)" "$SCRIPT_NAME" "$*" >&2; }
 warn() { log "WARN: $*"; }
 die()  { log "ERROR: $*"; exit 1; }
+# shellcheck disable=SC2154  # rc is assigned inside the trap string
 trap 'rc=$?; log "ERROR: command failed (exit $rc) at line $LINENO: $BASH_COMMAND"' ERR
 
 # Print the comment block at the top of the calling script as help text.
@@ -161,6 +163,51 @@ resource_validate_stack() {
 
 # Read one key from an env file without leaking anything into the caller.
 meta_get() { ( set +u; . "$1"; printf '%s' "${!2-}" ); }
+
+# runtime_var_files <deploy_dir> <app> <env> <service>: the variable files an environment's service reads, lowest
+# precedence first. Repo files (non-secret), then console scopes: common, class, class.service, env, env.service.
+# A preview skips the console's `common` scope when PREVIEW_COMMON_SECRETS=false: then nothing set "for every
+# environment" (where prod secrets tend to end up) reaches code from a pull request; give previews their own values
+# in the `preview` scope instead.
+runtime_var_files() {
+  local dir=$1 app=$2 env=$3 svc=$4 cls
+  cls=$(env_class "$env")
+  printf '%s\n' "$dir/env/common.env" "$dir/env/$cls.env" "$dir/env/$cls.$svc.env"
+  if [[ $cls != preview || ${PREVIEW_COMMON_SECRETS:-true} != false ]]; then printf '%s\n' "$SECRETS_ROOT/$app/common.env"; fi
+  printf '%s\n' "$SECRETS_ROOT/$app/$cls.env" "$SECRETS_ROOT/$app/$cls.$svc.env"
+  if [[ $env != "$cls" ]]; then printf '%s\n' "$SECRETS_ROOT/$app/$env.env" "$SECRETS_ROOT/$app/$env.$svc.env"; fi
+}
+
+# preview_prod_db_refs <runtime env files...>: prints the variables that point at a prod database on the shared Postgres,
+# this app's or any other's (empty when none). Prod databases are the ones a prod stack has created
+# ($DEPLOY_ROOT/<app>/prod/.db_password_<db>). ALLOW_PREVIEW_PROD_DB=true turns the check off.
+preview_prod_db_refs() {
+  [[ ${ALLOW_PREVIEW_PROD_DB:-false} != true ]] || return 0
+  local f names=() hits=() line key val target
+  for f in "$DEPLOY_ROOT"/*/prod/.db_password_*; do names+=("${f##*/.db_password_}"); done
+  if (( ${#names[@]} )); then
+    local alt; alt=$(IFS='|'; echo "${names[*]}")
+    mapfile -t hits < <(grep -hoE "^[A-Za-z_][A-Za-z0-9_]*=.*@${PG_CONTAINER}(:5432)?/(${alt})([?/[:space:]]|$)" "$@" 2>/dev/null | cut -d= -f1 || true)
+  fi
+  # external prod databases (moved to Neon & co.): the same host and database name as any prod-scoped URL
+  local ext=()
+  for f in "$SECRETS_ROOT"/*/prod.env "$SECRETS_ROOT"/*/prod.*.env; do
+    [[ -f $f ]] || continue
+    while IFS= read -r line; do
+      val=${line#*=}; [[ $val =~ ^postgres(ql)?://[^@]+@([^/?]+)/([^?[:space:]]+) ]] || continue
+      ext+=("${BASH_REMATCH[2]%%:*}/${BASH_REMATCH[3]}")
+    done < "$f"
+  done
+  if (( ${#ext[@]} )); then
+    while IFS= read -r line; do
+      key=${line%%=*}; val=${line#*=}
+      [[ $val =~ ^postgres(ql)?://[^@]+@([^/?]+)/([^?[:space:]]+) ]] || continue
+      for target in "${ext[@]}"; do [[ ${BASH_REMATCH[2]%%:*}/${BASH_REMATCH[3]} == "$target" ]] && hits+=("$key"); done
+    done < <(cat "$@" 2>/dev/null)
+  fi
+  (( ${#hits[@]} )) || return 0
+  printf '%s\n' "${hits[@]}" | sort -u | paste -sd, -
+}
 
 cat_existing() {
   local f line key
@@ -329,25 +376,37 @@ registry_login() {
 
 # --------------------------------------------------------------------------- alerts
 
-# Posts to ALERT_WEBHOOK_URL. Payload works for Slack, Discord, Teams and Mattermost.
+# Posts to ALERT_WEBHOOK_URL (Slack, Discord, Teams, Mattermost payload) and, with NTFY_TOPIC set, pushes to ntfy
+# (phone notification). ALERT_PRIORITY=urgent (alert_urgent) makes ntfy ring through Do Not Disturb.
 alert() {
   local msg="[$SERVER_NAME] $*"
   log "ALERT: $*"
-  [[ -n ${ALERT_WEBHOOK_URL:-} ]] || return 0
-  curl -fsS -m 10 -H 'Content-Type: application/json' \
-    -d "$(jq -cn --arg t "$msg" '{text: $t, content: $t}')" \
-    "$ALERT_WEBHOOK_URL" >/dev/null || warn "alert webhook failed"
+  if [[ -n ${ALERT_WEBHOOK_URL:-} ]]; then
+    curl -fsS -m 10 -H 'Content-Type: application/json' \
+      -d "$(jq -cn --arg t "$msg" '{text: $t, content: $t}')" \
+      "$ALERT_WEBHOOK_URL" >/dev/null || warn "alert webhook failed"
+  fi
+  if [[ -n ${NTFY_TOPIC:-} ]]; then
+    local prio=${ALERT_PRIORITY:-high} auth=()
+    [[ -z ${NTFY_TOKEN:-} ]] || auth=(-H "Authorization: Bearer $NTFY_TOKEN")
+    curl -fsS -m 10 "${auth[@]}" -H "Title: infra $SERVER_NAME" -H "Priority: $prio" -H "Tags: warning" \
+      --data-binary "$*" "${NTFY_URL:-https://ntfy.sh}/$NTFY_TOPIC" >/dev/null || warn "ntfy push failed"
+  fi
 }
+
+# For "users are affected now": prod down, platform down. Rings through Do Not Disturb on ntfy.
+alert_urgent() { ALERT_PRIORITY=urgent alert "$@"; }
 
 # Same as alert, but at most once per ALERT_REPEAT_MINUTES for a given key.
 alert_throttled() {
   local key=$1; shift
+  local send=alert; if [[ $1 == --urgent ]]; then send=alert_urgent; shift; fi
   local f="$STATE_DIR/alerts/$key" now
   now=$(date +%s)
   mkdir -p "$STATE_DIR/alerts"
   if [[ -f $f ]] && (( now - $(<"$f") < ${ALERT_REPEAT_MINUTES:-60} * 60 )); then return 0; fi
   echo "$now" > "$f"
-  alert "$@"
+  "$send" "$@"
 }
 
 alert_clear() { rm -f "$STATE_DIR/alerts/$1"; }

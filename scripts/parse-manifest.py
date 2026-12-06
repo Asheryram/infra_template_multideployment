@@ -192,6 +192,23 @@ def err(msg):
     print(f"ERROR: {msg}", file=sys.stderr)
     sys.exit(1)
 
+# Environment classes a deploy may create a declared database for without a manual step.
+# prod is deliberately not allowed: a pull request must never be able to create a prod database.
+AUTO_CREATE_CLASSES = ('preview', 'develop', 'staging')
+
+
+def _auto_create(db):
+    """auto_create as a list of class names; accepts a list or a single string."""
+    v = db.get('auto_create') if isinstance(db, dict) else None
+    if v in (None, '', []):
+        return []
+    if isinstance(v, str):
+        v = [v]
+    if not isinstance(v, list):
+        err("database 'auto_create' must be a list of environment classes")
+    return [str(c) for c in v]
+
+
 def validate(manifest):
     name = manifest.get('name')
     if not name or not NAME_RE.match(str(name)):
@@ -232,6 +249,13 @@ def validate(manifest):
             pw = db.get('password')
             if pw is not None and not re.match(r'^[A-Za-z0-9._~-]{8,128}$', str(pw)):
                 err(f"service {svc!r}: database 'password' must be 8-128 URL-safe characters [A-Za-z0-9._~-]")
+            for cls in _auto_create(db):
+                if cls == 'prod':
+                    err(f"service {svc!r}: database 'auto_create' cannot include prod — create prod databases "
+                        "deliberately (console or `infra db create`)")
+                if cls not in AUTO_CREATE_CLASSES:
+                    err(f"service {svc!r}: database 'auto_create' entries must be one of "
+                        f"{', '.join(AUTO_CREATE_CLASSES)} (got {cls!r})")
 
         hp = cfg.get('health_path', '')
         if hp and not str(hp).startswith('/'):
@@ -267,6 +291,22 @@ def validate(manifest):
         svc = migrate.get('service', '')
         if svc and svc not in services:
             err(f"migrate.service {svc!r} is not a declared service")
+
+    check = manifest.get('check', {}) or {}
+    if check:
+        if not isinstance(check, dict) or not str(check.get('cmd', '')).strip():
+            err("'check' needs a 'cmd' (and optionally 'service', 'timeout', 'on')")
+        svc = check.get('service', '')
+        if svc and svc not in services:
+            err(f"check.service {svc!r} is not a declared service")
+        t = check.get('timeout', 300)
+        if not re.match(r'^[0-9]{1,4}$', str(t)) or not 10 <= int(t) <= 1800:
+            err("check.timeout must be 10-1800 seconds")
+        on = check.get('on', ['preview'])
+        on = [on] if isinstance(on, str) else on
+        for cls in on:
+            if cls not in ('preview', 'develop', 'staging', 'prod'):
+                err(f"check.on entries must be preview, develop, staging or prod (got {cls!r})")
 
     max_prev = manifest.get('max_previews_per_app')
     if max_prev is not None:
@@ -327,6 +367,14 @@ def emit_manifest(manifest):
     print(f"MIGRATE_CMD={shell_quote(migrate.get('cmd', ''))}")
     print(f"MIGRATE_SERVICE={shell_quote(migrate.get('service', ''))}")
 
+    check = manifest.get('check', {}) or {}
+    on = check.get('on', ['preview'])
+    on = [on] if isinstance(on, str) else on
+    print(f"CHECK_CMD={shell_quote(check.get('cmd', ''))}")
+    print(f"CHECK_SERVICE={shell_quote(check.get('service', ''))}")
+    print(f"CHECK_TIMEOUT={shell_quote(str(check.get('timeout', 300)))}")
+    print(f"CHECK_ON={shell_quote(','.join(str(c) for c in on))}")
+
     max_prev = manifest.get('max_previews_per_app', '')
     print(f"MAX_PREVIEWS_PER_APP={shell_quote(max_prev if max_prev != '' else '')}")
 
@@ -370,10 +418,10 @@ def emit_service(manifest, svc):
 
 
 def emit_databases(manifest):
-    """One line per declared database: <service>|<inject_as>|<fixed password or empty>."""
+    """One line per declared database: <service>|<inject_as>|<fixed password or empty>|<auto_create classes, comma-separated>."""
     for svc, cfg in manifest['services'].items():
         for db in cfg.get('databases') or []:
-            print(f"{svc}|{db['inject_as']}|{db.get('password') or ''}")
+            print(f"{svc}|{db['inject_as']}|{db.get('password') or ''}|{','.join(_auto_create(db))}")
 
 
 def emit_field(manifest, field):

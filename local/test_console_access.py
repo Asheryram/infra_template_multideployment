@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.join(ROOT, "platform", "console"))
 os.environ.setdefault("INFRA_ROOT", ROOT)
 
 from access import AccessStore  # noqa: E402
-from console import Handler, may_change_org_member_role, require_project_role  # noqa: E402
+from console import Handler, may_change_org_member_role, require_action  # noqa: E402
 from unittest.mock import patch  # noqa: E402
 
 
@@ -75,16 +75,67 @@ class AccessStoreTests(unittest.TestCase):
             self.store.identity_uid("unknown@example.test")
 
     def test_role_hierarchy_is_enforced_by_shared_policy(self):
+        # Project roles compile into the same policy engine every console endpoint checks with require_action.
+        settings = {"deploy_root": self.temp.name}
         self.store.grant_project("shop-api", self.sage_user["uid"], "viewer")
         actor = {"uid": self.sage_user["uid"], "platform_admin": False}
-        self.assertEqual(require_project_role(actor, self.store, "shop-api"), "viewer")
+        require_action(actor, self.store, settings, "shop-api", "develop", "environment:View")
         with self.assertRaises(PermissionError):
-            require_project_role(actor, self.store, "shop-api", "operator")
+            require_action(actor, self.store, settings, "shop-api", "develop", "environment:Redeploy")
+        with self.assertRaises(LookupError):          # not even listable: its existence is not revealed
+            require_action(actor, self.store, settings, "shop-web", "develop", "environment:View")
         self.store.grant_project("shop-api", self.sage_user["uid"], "operator")
-        self.assertEqual(require_project_role(actor, self.store, "shop-api", "operator"), "operator")
+        require_action(actor, self.store, settings, "shop-api", "develop", "environment:Redeploy")
+        with self.assertRaises(PermissionError):      # operator is not maintainer
+            require_action(actor, self.store, settings, "shop-api", "develop", "variables:Write")
         admin = {"uid": "admin", "platform_admin": True}
-        self.assertEqual(require_project_role(admin, self.store, "income-api", "maintainer"),
-                         "platform_admin")
+        require_action(admin, self.store, settings, "income-api", "prod", "database:Restore")
+
+    # ---- Privileged actions are a platform administrator's to grant (PLAN C6)
+    def _can(self, uid, action, env="prod"):
+        return self.store.authorize(uid, action, "shop-api", env)[0]
+
+    def test_org_admin_does_not_hold_privileged_actions(self):
+        self.store.set_member("sage-org", self.sage_user["uid"], "org_admin")
+        self.assertTrue(self._can(self.sage_user["uid"], "variables:Write"))
+        for action in ("database:Dump", "database:Restore", "secrets:Reveal", "environment:Destroy", "resources:Write"):
+            self.assertFalse(self._can(self.sage_user["uid"], action), action)
+
+    def test_an_org_admins_policy_cannot_grant_privileged_actions(self):
+        import policy as policy_mod
+        with self.assertRaisesRegex(ValueError, "only a platform administrator may grant"):
+            policy_mod.validate_document({"Statement": [{"Effect": "Allow", "Action": ["database:Dump"],
+                                                         "Resource": ["sage-org/*"]}]}, "sage-org", platform_admin=False)
+        # a wildcard is refused too, so nothing slips through as "*"
+        with self.assertRaisesRegex(ValueError, "only a platform administrator may grant"):
+            policy_mod.validate_document({"Statement": [{"Effect": "Allow", "Action": ["*"],
+                                                         "Resource": ["sage-org/*"]}]}, "sage-org", platform_admin=False)
+
+    def test_policies_stored_before_the_rule_lose_privileged_actions(self):
+        # e.g. saved by an org admin when every action was delegable: platform flag 0
+        pid = self.store.save_policy("sage-org", "old", "", {"Statement": [
+            {"Effect": "Allow", "Action": ["*"], "Resource": ["sage-org/*"]}]}, "x")
+        self.store.attach_policy(pid, self.sage_user["uid"])
+        self.assertTrue(self._can(self.sage_user["uid"], "environment:Redeploy"))
+        self.assertFalse(self._can(self.sage_user["uid"], "database:Dump"))
+
+    def test_a_platform_admins_policy_grants_them(self):
+        pid = self.store.save_policy("sage-org", "dba", "", {"Statement": [
+            {"Effect": "Allow", "Action": ["database:Dump"], "Resource": ["sage-org/shop-api/*"]}]}, "x", platform=True)
+        self.assertTrue(self.store.policy_grants_privileged(pid))
+        self.store.attach_policy(pid, self.sage_user["uid"])
+        self.assertTrue(self._can(self.sage_user["uid"], "database:Dump"))
+
+    def test_invitations_never_join_a_privileged_group(self):
+        pid = self.store.save_policy("sage-org", "dba", "", {"Statement": [
+            {"Effect": "Allow", "Action": ["database:Dump"], "Resource": ["sage-org/*"]}]}, "x", platform=True)
+        gid = self.store.create_group("sage-org", "dbas", "")
+        self.store.attach_group_policy(gid, pid)
+        self.assertTrue(self.store.group_grants_privileged(gid))
+        self.store.observe_identity("authentik-9", "new", "new@example.test", "New")
+        inv = self.store.create_invitation("sage-org", "new@example.test", self.sage_user["uid"], [{"group": "dbas"}])
+        self.store.accept_invitation("authentik-9", "new@example.test", inv)
+        self.assertFalse(self._can("authentik-9", "database:Dump"))
 
     def test_keycloak_identity_uses_stable_provider_scoped_uid_and_admin_group(self):
         handler = type("FakeHandler", (), {})()
