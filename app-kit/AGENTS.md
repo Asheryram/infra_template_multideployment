@@ -20,6 +20,8 @@ platform deploys a **preview** of it at its own URL.
 - Need a database? Declare it under the service's `databases:` with `auto_create: [preview]`, and every preview gets one
   (copied from a sanitised seed if the operator has set one, otherwise empty). Run schema changes through `migrate:`.
   You cannot create prod databases from the manifest.
+- If `infra.yml` has a `check:`, it runs after every preview deploy and its result is in the same PR comment. Keep it
+  green; extend it when you add a user-facing feature.
 - Keep the service's `health_path` and the image's `HEALTHCHECK` working: prod deploys roll back automatically when the
   new version is unhealthy or returns errors.
 - Don't change `.github/workflows/deploy.yml` unless the task is about CI itself.

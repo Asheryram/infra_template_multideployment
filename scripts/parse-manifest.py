@@ -292,6 +292,22 @@ def validate(manifest):
         if svc and svc not in services:
             err(f"migrate.service {svc!r} is not a declared service")
 
+    check = manifest.get('check', {}) or {}
+    if check:
+        if not isinstance(check, dict) or not str(check.get('cmd', '')).strip():
+            err("'check' needs a 'cmd' (and optionally 'service', 'timeout', 'on')")
+        svc = check.get('service', '')
+        if svc and svc not in services:
+            err(f"check.service {svc!r} is not a declared service")
+        t = check.get('timeout', 300)
+        if not re.match(r'^[0-9]{1,4}$', str(t)) or not 10 <= int(t) <= 1800:
+            err("check.timeout must be 10-1800 seconds")
+        on = check.get('on', ['preview'])
+        on = [on] if isinstance(on, str) else on
+        for cls in on:
+            if cls not in ('preview', 'develop', 'staging', 'prod'):
+                err(f"check.on entries must be preview, develop, staging or prod (got {cls!r})")
+
     max_prev = manifest.get('max_previews_per_app')
     if max_prev is not None:
         try:
@@ -350,6 +366,14 @@ def emit_manifest(manifest):
     migrate = manifest.get('migrate', {}) or {}
     print(f"MIGRATE_CMD={shell_quote(migrate.get('cmd', ''))}")
     print(f"MIGRATE_SERVICE={shell_quote(migrate.get('service', ''))}")
+
+    check = manifest.get('check', {}) or {}
+    on = check.get('on', ['preview'])
+    on = [on] if isinstance(on, str) else on
+    print(f"CHECK_CMD={shell_quote(check.get('cmd', ''))}")
+    print(f"CHECK_SERVICE={shell_quote(check.get('service', ''))}")
+    print(f"CHECK_TIMEOUT={shell_quote(str(check.get('timeout', 300)))}")
+    print(f"CHECK_ON={shell_quote(','.join(str(c) for c in on))}")
 
     max_prev = manifest.get('max_previews_per_app', '')
     print(f"MAX_PREVIEWS_PER_APP={shell_quote(max_prev if max_prev != '' else '')}")

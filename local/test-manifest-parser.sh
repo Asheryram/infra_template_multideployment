@@ -21,6 +21,9 @@ reject "no services"             $'name: t'
 reject "bad env key"             $'name: t\nservices:\n  web:\n    image: x/y\n    required_env: ["BAD KEY"]'
 reject "auto_create prod"        $'name: t\nservices:\n  web:\n    image: x/y\n    databases:\n      - inject_as: DATABASE_URL\n        auto_create: [prod]'
 reject "auto_create unknown"     $'name: t\nservices:\n  web:\n    image: x/y\n    databases:\n      - inject_as: DATABASE_URL\n        auto_create: [qa]'
+reject "check without cmd"       $'name: t\nservices:\n  web:\n    image: x/y\ncheck:\n  service: web'
+reject "check unknown service"   $'name: t\nservices:\n  web:\n    image: x/y\ncheck:\n  service: nope\n  cmd: x'
+reject "check bad class"         $'name: t\nservices:\n  web:\n    image: x/y\ncheck:\n  cmd: x\n  on: [qa]'
 reject "migrate unknown service" $'name: t\nservices:\n  web:\n    image: x/y\nmigrate:\n  service: nope\n  cmd: x'
 
 accept() { # description, yaml, expected line in the parsed output
@@ -33,6 +36,11 @@ accept "a colon inside a trailing comment on a mapping line" \
   $'name: t\nservices:\n  api:\n    image: x/y   # which image: this one\n    port: 80  # the port: fixed' "API_PORT='80'"
 accept "a hash inside quotes is not a comment" \
   $'name: t\nservices:\n  api:\n    image: x/y\n    required_env: ["A_KEY"]\n    health_path: "/h#x"' "API_HEALTH_PATH='/h#x'"
+
+accept "check defaults to previews" \
+  $'name: t\nservices:\n  web:\n    image: x/y\ncheck:\n  cmd: npm test' "CHECK_ON='preview'"
+accept "check with service and classes" \
+  $'name: t\nservices:\n  web:\n    image: x/y\ncheck:\n  service: web\n  cmd: npm run e2e\n  on: [preview, staging]' "CHECK_ON='preview,staging'"
 
 accept_dbs() { # description, yaml, expected line in --databases output
   printf '%s\n' "$2" > "$tmp"

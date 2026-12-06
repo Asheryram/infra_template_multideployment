@@ -552,15 +552,17 @@ if [[ -n ${MIGRATE_CMD:-} ]]; then
   svc=${MIGRATE_SERVICE:-${SERVICES[-1]}}
   if [[ $ENV_NAME != prod && -n ${BACKUP_DIR:-} ]]; then
     snap_dir="$BACKUP_DIR/pre-migrate"; mkdir -p "$snap_dir"; chmod 700 "$snap_dir"
-    snap="$snap_dir/$STACK-$TAG.dump"
-    db_name=$(db_ident "${APP}_${ENV_NAME}")
-    if docker exec "$PG_CONTAINER" pg_dump -U postgres -Fc "$db_name" > "$snap" 2>/dev/null; then
-      log "pre-migration snapshot: $snap"
-      find "$snap_dir" -name "$STACK-*.dump" -mtime +3 -delete 2>/dev/null || true
-    else
-      warn "pre-migration snapshot failed — continuing"
-      rm -f "$snap"
-    fi
+    # One snapshot per database this environment created (names are <app>_<env>_<service>_<var>).
+    for db_name in "${ALL_DBS[@]}"; do
+      snap="$snap_dir/$STACK-$TAG-$db_name.dump"
+      if docker exec "$PG_CONTAINER" pg_dump -U postgres -Fc "$db_name" > "$snap" 2>/dev/null; then
+        log "pre-migration snapshot: $snap"
+      else
+        warn "pre-migration snapshot of $db_name failed — continuing"
+        rm -f "$snap"
+      fi
+    done
+    find "$snap_dir" -name "$STACK-*.dump" -mtime +3 -delete 2>/dev/null || true
   fi
   log "running migrations: $MIGRATE_CMD"
   if ! "${COMPOSE[@]}" run --rm --no-deps -T --label traefik.enable=false \
@@ -748,4 +750,28 @@ mv "$tmp" "$STACK_DIR/meta.env"
 
 log "OK  $STACK is live at $URL"
 [[ -z ${GITHUB_OUTPUT:-} ]] || echo "url=$URL" >> "$GITHUB_OUTPUT"
+
+# ----------------------------------------------------------------------------- post-deploy check
+# `check:` in infra.yml: a one-off container of one service, on this environment's private network, runs a command
+# against the live services (e.g. an end-to-end suite). It reaches them directly (INFRA_CHECK_URL_<SERVICE>), not
+# through the login gate. The result is reported, never rolled back: the deploy itself already succeeded.
+if [[ -n ${CHECK_CMD:-} && ,${CHECK_ON:-preview}, == *,"$CLASS",* ]]; then
+  csvc=${CHECK_SERVICE:-${SERVICES[0]}}
+  cenv=(-e "INFRA_CHECK=1" -e "INFRA_PUBLIC_URL=$URL")
+  for svc in "${SERVICES[@]}"; do
+    S=${svc^^}; S=${S//-/_}
+    cenv+=(-e "INFRA_CHECK_URL_${S}=http://${svc}:${SVC_PORT[$svc]}")
+  done
+  log "post-deploy check: running '$CHECK_CMD' in $csvc (timeout ${CHECK_TIMEOUT:-300}s)"
+  if timeout "${CHECK_TIMEOUT:-300}" "${COMPOSE[@]}" run --rm --no-deps -T --label traefik.enable=false "${cenv[@]}" \
+       "$csvc" sh -c "$CHECK_CMD"; then
+    CHECK_STATUS=passed
+  else
+    CHECK_STATUS=failed
+    alert_throttled "check-$STACK" "post-deploy check FAILED for $STACK ($TAG)"
+  fi
+  log "post-deploy check $CHECK_STATUS"
+  write_kv "$STACK_DIR/meta.env" CHECK_STATUS "$CHECK_STATUS"
+  [[ -z ${GITHUB_OUTPUT:-} ]] || echo "check=$CHECK_STATUS" >> "$GITHUB_OUTPUT"
+fi
 echo "$URL"

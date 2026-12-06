@@ -46,7 +46,7 @@ services:
 ```
 
 Service fields: `image`, `port`, `health_path`, `build_context`, `dockerfile`, `required_env`, `databases`,
-`host.<class>`, `extra_middlewares`. Top level: `name`, `services`, `migrate`, `max_previews_per_app`, `environments`.
+`host.<class>`, `extra_middlewares` (and per database: `inject_as`, `password`, `auto_create`). Top level: `name`, `services`, `migrate`, `check`, `max_previews_per_app`, `environments`.
 Anything else is rejected.
 
 ### URLs
