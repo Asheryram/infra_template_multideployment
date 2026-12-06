@@ -39,6 +39,19 @@ while IFS= read -r db; do
   count=$((count + 1))
 done < <(sql_scalar "SELECT datname FROM pg_database WHERE datallowconn AND NOT datistemplate AND datname <> 'postgres' ORDER BY 1")
 
+# Prod databases moved to an external Postgres (Neon & co.): their provider keeps its own history, but a copy you
+# control goes off-server with the rest. A failure alerts; it never stops the other backups.
+while read -r app key url; do
+  [[ -n $app ]] || continue
+  out="$day/${app}_prod_external_$(tr '[:upper:]' '[:lower:]' <<<"$key").dump"
+  log "dumping external prod database $app/$key"
+  if PGURL=$url pg_client sh -c 'pg_dump -Fc --no-owner --no-privileges "$PGURL"' > "$out.tmp" && [[ -s $out.tmp ]]; then
+    mv "$out.tmp" "$out"; count=$((count + 1))
+  else
+    rm -f "$out.tmp"; alert "backup FAILED for external prod database $app/$key (PG_CLIENT_IMAGE older than the server?)"
+  fi
+done < <(external_prod_urls)
+
 log "archiving /etc/infra (contains secrets — backup dir is 0700)"
 tar -czf "$day/etc-infra.tgz" -C /etc infra 2>/dev/null || warn "could not read all of /etc/infra"
 

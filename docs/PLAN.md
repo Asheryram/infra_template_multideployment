@@ -2,7 +2,7 @@
 
 Living to-do list for this repo. **To resume in a new session:** say *"continue with docs/PLAN.md"*. Work top to bottom, tick items off here, and commit after each one.
 
-_Last updated: 2026-12-06 · next up: **merge PRs #12–#14, run the WSL e2e, then answer the 3 open decisions in item 8** (B2, C3, D2)._
+_Last updated: 2026-12-06 · next up: **run the WSL smoke/e2e/isolation on the merged main (link the PC), then move prod to Neon (runbook), set NTFY_TOPIC + HEARTBEAT_URL, tag v1.**_
 
 ---
 
@@ -118,7 +118,7 @@ encrypted at rest and rotatable · someone gets paged when prod is down.
 - [x] **A1** `auto_create` preview databases (#12).
 - [x] **A2** Preview template cloning actually works; per-database templates (#12).
 - [x] **A3** PR comment on failure: reason, missing vars, pending DBs, redacted output tail (#13).
-- [ ] **A4** Bearer token for gated previews. *Re-scoped:* A5 runs checks inside the environment's network, so CI and
+- [x] **A4** *Skipped by decision (2026-12-06).* Bearer token for gated previews. *Re-scoped:* A5 runs checks inside the environment's network, so CI and
   agents no longer need to pass the login for automated tests. Build this only if an agent must drive a browser
   against the public URL. Needs a live Keycloak to test; design: client-credentials client, oauth2-proxy
   `--skip-jwt-bearer-tokens` with audience = previews client, role claim limited to `class:preview` of one app.
@@ -132,7 +132,7 @@ encrypted at rest and rotatable · someone gets paged when prod is down.
 #### B. Reliability
 
 - [x] **B1** `infra db restore-drill`, monthly cron, host-check alert when failed/overdue (#13).
-- [ ] **B2** Prod off the shared Postgres. **Decision needed:** managed Postgres or a second host? (Board question.)
+- [x] **B2** Decided: **Neon**. `infra db move … --to-url-file`, external prod DBs dumped nightly and kept out of previews (#15). [ ] Do the move (runbook); create the Neon project near the VPS: the existing one is in us-east-2.
 - [ ] **B3** Two-server mode (previews box / prod box). Design doc first; depends on B2.
 - [ ] **B4** DR rehearsal on a fresh VPS, record RTO/RPO in the runbook. Needs a VPS and an hour of your time.
 - [x] **B5** README limits are accurate (#13).
@@ -142,13 +142,13 @@ encrypted at rest and rotatable · someone gets paged when prod is down.
 
 - [x] **C1** Lint green; unit tests in CI (#13). [ ] Make `shellcheck` and `unit-tests` required checks on `main`
   (GitHub → Settings → Branches; a repo-admin setting, not code).
-- [ ] **C2** Secrets at rest. *Re-scoped:* encrypting `/etc/infra/secrets` with a key on the same disk stops little; the
+- [x] **C2** (re-scoped, #15: dedicated prod servers alert on local-only backups) Secrets at rest. *Re-scoped:* encrypting `/etc/infra/secrets` with a key on the same disk stops little; the
   real exposure is copies. Off-server backups are already encrypted by restic. Remaining work: refuse to run backups
   with `RESTIC_REPOSITORY` unset on `HOST_MODE=dedicated` prod servers, and add `infra secrets rotate <app> <key>`.
-- [ ] **C3** Audit log off-box. **Decision needed:** destination (board question).
-- [ ] **C4** Digest pins + scan cadence. Needs registry access; can't be done from a sandbox.
+- [x] **C3** Decided: in the restic backup. Audit logs, the console access DB and the project registry are backed up (they never were) (#15).
+- [ ] **C4** Core platform images are already pinned by digest (compose defaults). Remaining: optional-profile images; needs registry access (run on the linked PC).
 - [x] **C5** *Found:* access-control tests didn't load. Fixed, plus 14 policy-engine tests, all in CI (#14).
-- [ ] **C6** *Found:* every action in `policy.ACTIONS` is marked delegable, so the "only a platform admin may grant
+- [x] **C6** Decided: platform admins only; implemented with escalation paths closed and tested (#15). *Found:* every action in `policy.ACTIONS` is marked delegable, so the "only a platform admin may grant
   Privileged actions" guard in `validate_document` never fires: an org admin can grant `database:Dump` or
   `secrets:Reveal` on prod. Decide: mark Privileged actions non-delegable, or document that org admins are trusted
   with them.
@@ -156,7 +156,7 @@ encrypted at rest and rotatable · someone gets paged when prod is down.
 #### D. Operations
 
 - [x] **D1** `infra project report [--json]` (#14). [ ] Console view of it.
-- [ ] **D2** Paging when prod is down. **Decision needed:** where to (board question).
+- [x] **D2** Decided: **ntfy**. Urgent push for prod down / platform down, prod URL probe, outside heartbeat (#15). [ ] Set `NTFY_TOPIC` and `HEARTBEAT_URL` on the server.
 - [ ] **D3** Capacity guide: measure on the real server (`infra project report` gives the numbers).
 
 #### E. Releases & docs

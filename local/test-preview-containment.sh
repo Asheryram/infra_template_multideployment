@@ -40,6 +40,11 @@ printf 'X=postgres://u:pw@infra-postgres:5432/blog_prod_web_db_copy\n' > "$tmp/s
 [[ $(preview_prod_db_refs "$tmp/own.env") == OTHER_DB ]] && ok "the app's own prod database is caught" || bad "own prod DB not caught"
 [[ $(preview_prod_db_refs "$tmp/cross.env") == BLOG_DB ]] && ok "another app's prod database is caught" || bad "cross-app prod DB not caught"
 [[ -z $(preview_prod_db_refs "$tmp/similar.env") ]] && ok "a database that only starts like a prod one is not flagged" || bad "false positive on a similar name"
+echo 'DATABASE_URL=postgres://app:pw@ep-cool-1234.us-east-2.aws.neon.tech/neondb?sslmode=require' > "$SECRETS_ROOT/shop/prod.env"
+printf 'X=postgres://other:pw@ep-cool-1234.us-east-2.aws.neon.tech:5432/neondb?sslmode=require\n' > "$tmp/neon.env"
+printf 'X=postgres://other:pw@ep-cool-1234.us-east-2.aws.neon.tech/neondb_preview\n' > "$tmp/neonpreview.env"
+[[ $(preview_prod_db_refs "$tmp/neon.env") == X ]] && ok "a prod database moved to Neon is caught (other user, port)" || bad "external prod DB not caught"
+[[ -z $(preview_prod_db_refs "$tmp/neonpreview.env") ]] && ok "another database on the same Neon host is not flagged" || bad "false positive on Neon host"
 [[ -z $(ALLOW_PREVIEW_PROD_DB=true preview_prod_db_refs "$tmp/own.env") ]] && ok "ALLOW_PREVIEW_PROD_DB=true turns the check off" || bad "override ignored"
 
 (( fail == 0 )) && echo "preview containment: all checks passed"

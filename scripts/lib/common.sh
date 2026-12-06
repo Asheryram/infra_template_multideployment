@@ -183,12 +183,30 @@ runtime_var_files() {
 # ($DEPLOY_ROOT/<app>/prod/.db_password_<db>). ALLOW_PREVIEW_PROD_DB=true turns the check off.
 preview_prod_db_refs() {
   [[ ${ALLOW_PREVIEW_PROD_DB:-false} != true ]] || return 0
-  local f names=()
+  local f names=() hits=() line key val target
   for f in "$DEPLOY_ROOT"/*/prod/.db_password_*; do names+=("${f##*/.db_password_}"); done
-  (( ${#names[@]} )) || return 0
-  local alt; alt=$(IFS='|'; echo "${names[*]}")
-  grep -hoE "^[A-Za-z_][A-Za-z0-9_]*=.*@${PG_CONTAINER}(:5432)?/(${alt})([?/[:space:]]|$)" "$@" 2>/dev/null \
-    | cut -d= -f1 | sort -u | paste -sd, - || true
+  if (( ${#names[@]} )); then
+    local alt; alt=$(IFS='|'; echo "${names[*]}")
+    mapfile -t hits < <(grep -hoE "^[A-Za-z_][A-Za-z0-9_]*=.*@${PG_CONTAINER}(:5432)?/(${alt})([?/[:space:]]|$)" "$@" 2>/dev/null | cut -d= -f1 || true)
+  fi
+  # external prod databases (moved to Neon & co.): the same host and database name as any prod-scoped URL
+  local ext=()
+  for f in "$SECRETS_ROOT"/*/prod.env "$SECRETS_ROOT"/*/prod.*.env; do
+    [[ -f $f ]] || continue
+    while IFS= read -r line; do
+      val=${line#*=}; [[ $val =~ ^postgres(ql)?://[^@]+@([^/?]+)/([^?[:space:]]+) ]] || continue
+      ext+=("${BASH_REMATCH[2]%%:*}/${BASH_REMATCH[3]}")
+    done < "$f"
+  done
+  if (( ${#ext[@]} )); then
+    while IFS= read -r line; do
+      key=${line%%=*}; val=${line#*=}
+      [[ $val =~ ^postgres(ql)?://[^@]+@([^/?]+)/([^?[:space:]]+) ]] || continue
+      for target in "${ext[@]}"; do [[ ${BASH_REMATCH[2]%%:*}/${BASH_REMATCH[3]} == "$target" ]] && hits+=("$key"); done
+    done < <(cat "$@" 2>/dev/null)
+  fi
+  (( ${#hits[@]} )) || return 0
+  printf '%s\n' "${hits[@]}" | sort -u | paste -sd, -
 }
 
 cat_existing() {

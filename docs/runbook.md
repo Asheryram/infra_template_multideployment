@@ -136,6 +136,29 @@ the newest backup of each prod database into a scratch database, compares it wit
 failure. With `RESTIC_REPOSITORY` set it drills the off-server snapshot, which is the copy you would really restore from.
 `infra host-check` alerts when the last drill failed or is more than 40 days old.
 
+## Move a prod database to Neon
+
+Previews and prod share one Postgres on this server; prod belongs on a managed one before real users arrive.
+
+1. **In Neon:** create a project in the region **closest to this server** (every query crosses that distance: a VPS in
+   Europe talking to `us-east-2` adds roughly 90 ms per round trip). Use a Postgres major version no newer than
+   `PG_CLIENT_IMAGE` (default `postgres:18-alpine`). For prod, turn off scale-to-zero if your plan allows it, or the
+   first request after idle waits for the compute to start.
+2. Copy the **direct** connection string (host without `-pooler`, with `sslmode=require`) into a file only root can read:
+   `install -m 600 /dev/stdin /root/neon-shop.url` and paste it.
+3. Move it (stops the environment for the copy, so nothing is written to the old database meanwhile):
+   ```bash
+   sudo -u deploy infra db move shop prod --to-url-file /root/neon-shop.url --db api:DATABASE_URL
+   shred -u /root/neon-shop.url
+   ```
+   It refuses a target that already has tables, copies in one transaction, compares table counts, sets
+   `DATABASE_URL` in the `prod` scope (a variable wins over the injected local database) and redeploys.
+4. **Roll back:** delete `DATABASE_URL` from the prod scope in the console and redeploy; the old database is untouched.
+   **When sure:** `infra db wipe shop prod --db api:DATABASE_URL --i-really-mean-prod`.
+
+Afterwards: nightly backups also dump the Neon database through `PG_CLIENT_IMAGE` (a copy you control, off-server with
+restic), the monthly restore drill includes it, and previews can never be given its URL.
+
 ## Alerts
 
 | Situation | How you hear about it |

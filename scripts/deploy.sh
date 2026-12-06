@@ -372,10 +372,14 @@ for svc in "${SERVICES[@]}"; do
       echo "GIT_BRANCH=$BRANCH"
       echo "GIT_COMMIT=$COMMIT"
 
-      # inject DB URLs declared in infra.yml
+      mapfile -t var_files < <(runtime_var_files "$DEPLOY_DIR" "$APP" "$ENV_NAME" "$svc")
+
+      # inject DB URLs declared in infra.yml — unless a variable sets the same key (e.g. after `infra db move`
+      # to Neon), which then wins outright instead of relying on duplicate-key order in the env file
       if [[ -n ${DB_NAMES[$svc]:-} ]]; then
         echo "# --- injected databases"
         for pair in ${DB_NAMES[$svc]}; do
+          if grep -qs "^${pair%%=*}=" "${var_files[@]}"; then echo "# ${pair%%=*}: set by a variable, not injected"; continue; fi
           echo "$pair"
         done
       fi
@@ -388,7 +392,6 @@ for svc in "${SERVICES[@]}"; do
         echo "$key=${!var}"
       done
 
-      mapfile -t var_files < <(runtime_var_files "$DEPLOY_DIR" "$APP" "$ENV_NAME" "$svc")
       cat_existing "${var_files[@]}"
     } > "$out.tmp"
   )

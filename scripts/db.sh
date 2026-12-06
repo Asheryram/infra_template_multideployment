@@ -16,6 +16,10 @@
 #   infra db restore  <app> <env> <dump-file> [--db <id>] [--i-really-mean-prod]   OVERWRITES that database's data
 #   infra db seed     <app> <target-env> --from <source-env> [--db <id>] [--allow-prod] [--yes]
 #                                                  copy one environment's data into another (streamed, no file)
+#   infra db move <app> <env> --to-url-file <file> [--db <id>] [--key <VAR>] [--yes] [--force]
+#                                                  move a database to an external Postgres (e.g. Neon): stops the
+#                                                  environment, copies the data, checks it, points <VAR> at the new
+#                                                  URL and redeploys. The old database is kept for rollback.
 #   infra db restore-drill [--all]                  restore the newest backup of every prod database into a scratch
 #                                                  database, compare it with the live one, drop it; alerts on failure.
 #                                                  Uses the newest restic snapshot when RESTIC_REPOSITORY is set
@@ -250,6 +254,57 @@ case $action in
           --no-owner --role="$dst" --single-transaction --exit-on-error \
       || die "seed failed — $app/$env was left unchanged"
     log "seeded $app/$env ($DBID) from $app/$from — restart the app if it caches data: infra redeploy $app $env"
+    ;;
+
+  move)
+    app=${1:?app}; env=${2:?env}; shift 2; need_stack "$app" "$env"
+    urlfile="" key="" yes=false force=false
+    while (( $# )); do
+      case $1 in
+        --to-url-file) urlfile=${2:?--to-url-file needs a file}; shift 2 ;;
+        --key)         key=${2:?--key needs a variable name}; shift 2 ;;
+        --yes)         yes=true; shift ;;
+        --force)       force=true; shift ;;
+        *) die "unknown option $1" ;;
+      esac
+    done
+    [[ -f $urlfile ]] || die "--to-url-file <file>: a file holding the new connection string (kept off the command line)"
+    PGURL=$(tr -d '[:space:]' < "$urlfile"); export PGURL
+    [[ $PGURL =~ ^postgres(ql)?://[^@/]+@[^/]+/[^?]+ ]] || die "the file must hold a postgres://user:password@host/dbname URL"
+    [[ $PGURL != *"@$PG_CONTAINER"* ]] || die "that URL is the shared Postgres; move is for an external database"
+    row=$(pick_row "$app" "$env") || die "$app/$env has no ${DBID:-created} database"
+    IFS='|' read -r id _ inject src _ <<< "$row"
+    key=${key:-$inject}; [[ $key =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || die "bad --key"
+    db_is_created "$SD" "$src" && db_exists "$src" || die "$id of $app/$env is not created — nothing to move"
+    host=${PGURL#*@}; host=${host%%/*}
+    if [[ $yes != true ]]; then
+      [[ -t 0 ]] || die "this stops $app/$env while its data is copied — pass --yes to confirm non-interactively"
+      read -r -p "Stop $app/$env, copy $id to $host and switch $key to it? Type '$app/$env' to confirm: " answer
+      [[ $answer == "$app/$env" ]] || die "not confirmed"
+    fi
+    log "checking the target ($host)"
+    tables=$(pg_client sh -c 'psql "$PGURL" -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('"'pg_catalog','information_schema'"')"') \
+      || die "cannot connect to $host — check the URL, sslmode=require, and that this server may reach it"
+    [[ $tables == 0 || $force == true ]] || die "the target already has $tables table(s); --force to restore over it"
+
+    acquire_lock "$(stack_name "$app" "$env")"
+    log "AUDIT move $app/$env $id to $host by ${SUDO_USER:-${USER:-unknown}}"
+    load_stack "$app" "$env"
+    log "stopping $app/$env so no write is lost during the copy"
+    "${COMPOSE[@]}" stop --timeout 30
+    restart_old() { warn "$1 — starting $app/$env again on its old database"; "${COMPOSE[@]}" start || true; die "$1"; }
+    docker exec "$PG_CONTAINER" pg_dump -U postgres -Fc "$src" \
+      | pg_client sh -c 'pg_restore --no-owner --no-privileges --exit-on-error --single-transaction -d "$PGURL"' \
+      || restart_old "copy to $host failed (the target is unchanged: one transaction)"
+    count() { echo "SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema')"; }
+    a=$(PGDB=$src sql_scalar "$(count)")
+    b=$(pg_client sh -c "psql \"\$PGURL\" -tAc \"$(count)\"") || restart_old "could not read back from $host"
+    [[ $a == "$b" ]] || restart_old "table count differs after the copy ($a here, $b there)"
+    set_var "$app" "$env" "$key" "$PGURL"
+    log "$key of $app/$env now points at $host ($b tables); redeploying"
+    run_clean "$INFRA_ROOT/scripts/deploy.sh" --app "$app" --env "$env" --redeploy || die "redeploy failed — run: infra redeploy $app $env"
+    log "moved. The old database $src is kept: to roll back, remove $key from the $env scope and redeploy;"
+    log "once you are sure, drop it with: infra db wipe $app $env --db $id${env:+$([[ $env == prod ]] && echo ' --i-really-mean-prod')}"
     ;;
 
   restore-drill)

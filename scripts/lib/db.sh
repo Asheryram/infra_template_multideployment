@@ -21,6 +21,27 @@ sql_scalar()  { psql_admin -tAc "$1"; }
 db_exists()   { [[ $(sql_scalar "SELECT 1 FROM pg_database WHERE datname = '$1'") == 1 ]]; }
 role_exists() { [[ $(sql_scalar "SELECT 1 FROM pg_roles WHERE rolname = '$1'") == 1 ]]; }
 
+# pg_client <program> [args…]: run a Postgres client program against an EXTERNAL database (e.g. Neon) in a one-off,
+# labelled container. The URL is passed as $PGURL in the environment, never on a command line. PG_CLIENT_IMAGE must be at
+# least the server's major version for pg_dump (Neon projects default to recent versions; postgres:18 covers 18).
+pg_client() {
+  docker run --rm -i --label "$MANAGED_LABEL" --name "infra-pgclient-$$-$RANDOM" --network bridge \
+    -e PGURL -e PGCONNECT_TIMEOUT=15 "${PG_CLIENT_IMAGE:-postgres:18-alpine}" "$@"
+}
+
+# external_prod_urls: "<app> <KEY> <url>" for every prod variable that is a postgres URL NOT on the shared Postgres.
+external_prod_urls() {
+  local f app key val
+  for f in "$SECRETS_ROOT"/*/prod.env "$SECRETS_ROOT"/*/prod.*.env; do
+    [[ -f $f ]] || continue
+    app=$(basename "$(dirname "$f")")
+    while IFS='=' read -r key val; do
+      [[ $key =~ ^[A-Za-z_][A-Za-z0-9_]*$ && $val =~ ^postgres(ql)?:// && $val != *"@$PG_CONTAINER"[:/]* ]] || continue
+      printf '%s %s %s\n' "$app" "$key" "$val"
+    done < "$f"
+  done
+}
+
 # The seed template previews are cloned from, and the role that owns its objects.
 # db_template_name <app> [<service>:<inject_as>]: without an id, the app-wide template (only used when the
 # app declares exactly one database); with an id, the template for that one database. The id is hashed so
