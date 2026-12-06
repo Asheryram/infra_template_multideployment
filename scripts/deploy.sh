@@ -310,9 +310,11 @@ done < <(grep -v '^HIDE|' <<<"$LINKS" || true)
 
 
 # ----------------------------------------------------------------------------- databases
-# Databases declared in infra.yml are NOT created here. They are created on demand
+# Databases declared in infra.yml are normally NOT created here. They are created on demand
 # (console button / `infra db create`). A database that has been created gets its role and
 # password re-synced and its URL injected into the declaring service; the rest are reported.
+# Exception: a database whose `auto_create:` lists this environment's class (never prod) is created
+# on its first deploy — previews from the app's sanitised seed template — unless it was wiped on purpose.
 
 USES_PG=false
 ALL_DBS=()
@@ -320,10 +322,20 @@ PENDING_DBS=()
 declare -A DB_NAMES  # svc -> space-separated "inject_as=url" pairs
 
 declared=$(declared_dbs "$DEPLOY_DIR" "$APP" "$ENV_NAME") || die "failed to read databases from infra.yml"
+n_declared=$(grep -c . <<< "$declared" || true)
 # Rows are read from fd 3, never from stdin: psql_admin runs `docker exec -i`, which reads stdin and would swallow the
 # remaining rows (an app with two declared databases only ever got its first one).
-while IFS='|' read -r -u 3 id svc inject_as db_name fixed_pw; do
+while IFS='|' read -r -u 3 id svc inject_as db_name fixed_pw auto_classes; do
   [[ -n $id ]] || continue
+  if ! db_is_created "$STACK_DIR" "$db_name" && db_auto_wanted "$auto_classes" "$CLASS" \
+     && [[ ! -e $STACK_DIR/.db_wiped_$db_name ]]; then
+    if pg_running; then
+      log "auto_create: creating $id for $CLASS"
+      db_provision_declared "$STACK_DIR" "$APP" "$ENV_NAME" "$id" "$db_name" "$fixed_pw" "$n_declared"
+    else
+      warn "auto_create: postgres is not running, $id stays pending"
+    fi
+  fi
   if ! db_is_created "$STACK_DIR" "$db_name"; then
     PENDING_DBS+=("$id")
     continue

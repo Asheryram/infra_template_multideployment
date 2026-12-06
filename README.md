@@ -42,13 +42,13 @@ A repo declares `services:` in `.infradeploy/infra.yml`; **each service deploys 
 | `web` or `app` | `shop.<domain>` |
 | anything else, e.g. `api` | `api-shop.<domain>` |
 
-Per service: `image`, `port`, `health_path`, `required_env` (a missing key blocks the deploy), `databases` (declared, created on demand), `host`, build hints. Nothing is auto-wired between services — `API_URL` is an ordinary variable. Sidecars (Redis, workers) are just more services. See [app-kit/README.md](app-kit/README.md).
+Per service: `image`, `port`, `health_path`, `required_env` (a missing key blocks the deploy), `databases` (declared, created on demand, or automatically for previews with `auto_create: [preview]`), `host`, build hints. Nothing is auto-wired between services — `API_URL` is an ordinary variable. Sidecars (Redis, workers) are just more services. See [app-kit/README.md](app-kit/README.md).
 
 ## Environments
 
 | Trigger | Env | Notes |
 |---|---|---|
-| PR opened/updated | `pr-<n>` | access-gated (Keycloak login + a role covering it), `noindex`, databases created on demand, auto-removed |
+| PR opened/updated | `pr-<n>` | access-gated (Keycloak login + a role covering it), `noindex`, databases created on demand or automatically (`auto_create`, cloned from a sanitised seed), auto-removed |
 | push `develop` | `develop` | |
 | push `staging` | `staging` | |
 | push `main` | `prod` | gate it with required reviewers on the `prod` GitHub Environment |

@@ -133,6 +133,20 @@ sudo bash bootstrap/install.sh inventory/<server>.env   # idempotent, picks up c
 infra platform pull && infra platform up
 ```
 
+## Preview data (seed, templates, auto-created databases)
+```bash
+# Give previews realistic data: a SANITISED dump becomes the template new preview databases are cloned from.
+infra db template shop scrubbed.dump                        # apps with one declared database
+infra db template shop scrubbed.dump --db api:DATABASE_URL  # one template per database when there are several
+
+# Copy one environment's data into another (streamed, nothing written to disk, one transaction):
+infra db seed shop pr-12 --from develop --yes
+# refuses to seed INTO prod; --from prod needs --allow-prod (real user data: prefer a template)
+```
+In `infra.yml`, `auto_create: [preview]` on a database makes every new preview create it on first deploy, cloned from
+the template if one exists, so nobody has to click "Create database" for each pull request. Wiping a database
+(`infra db wipe`) still keeps it gone until someone creates it again.
+
 ## Rotate credentials
 | What | How |
 |---|---|

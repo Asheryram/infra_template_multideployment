@@ -2,7 +2,7 @@
 
 Living to-do list for this repo. **To resume in a new session:** say *"continue with docs/PLAN.md"*. Work top to bottom, tick items off here, and commit after each one.
 
-_Last updated: 2026-10-12 · next up: item 3 (item 5 is done)_
+_Last updated: 2026-12-06 · next up: **item 8, A3** (PR feedback on failure). Item 3's CLI part is done; its console dropdown is A6._
 
 ---
 
@@ -39,22 +39,22 @@ Each deployment environment has its own `<stack>_net`. Traefik joins networks fo
 
 `infra project add|list|show|set|rotate-secret|remove` manages per-project repository access and credentials; webhook secrets are generated, stored under `$STATE_DIR/projects/`, and revealed only when issued. The console's Projects tab provides project registration and management. Signed webhooks validate freshness/replay protection, repository and environment authorization, production branch, and the bundled manifest; jobs run asynchronously. App-kit uses webhooks by default, with the self-hosted runner available through `INFRA_TRIGGER=runner`. `local/e2e/run.sh` exercises successful deploy/destroy and rejection cases including invalid signatures, stale/replayed requests, unauthorized repos/environments, and unsafe bundles.
 
-### 3. Seed a preview DB from another environment (no dump file on disk)
+### 3. Seed a preview DB from another environment (no dump file on disk) ✅ CLI DONE (2026-12-06)
 
-**Do:**
-- [ ] `infra db seed <app> <target-env> --from <source-env> [--yes]`:
-  - streams `docker exec infra-postgres pg_dump -Fc <src> | docker exec -i infra-postgres pg_restore --clean --if-exists --no-owner --role=<target-role> -d <target>`
-  - no temp file ever exists, so nothing to `shred`
-- [ ] Guards:
-  - `--from prod` refused unless `--allow-prod`
-  - the target must be a preview or develop/staging, never prod
-  - the target must OWN its DB (`DB_MODE=own`)
-  - takes the stack lock, writes an audit line
-- [ ] Console: a Manage → "Seed database from…" dropdown (envs of the same app with their own DB), with typed confirmation.
-- [ ] Future, not currently supported: decide whether to add a manifest option for seeding previews from another environment. Do not put `DB_PREVIEW_SOURCE` in manifests until parser and implementation support it.
-
-**Test / accept:**
-- [ ] e2e: develop has N visits, seed pr-X from develop → pr-X shows N+1. `--from prod` without the flag is refused, and no `*.dump` files exist anywhere under `/tmp`, `$STATE_DIR` or `$DEPLOY_ROOT` afterwards.
+- [x] `infra db seed <app> <target-env> --from <source-env> [--db <id>] [--allow-prod] [--yes]`: streamed
+  `pg_dump -Fc | pg_restore --clean --if-exists --no-owner --role=<target> --single-transaction --exit-on-error`.
+  No temp file; a failure leaves the target unchanged.
+- [x] Guards: never INTO prod; `--from prod` needs `--allow-prod`; the target database must be created; typed
+  confirmation on a TTY, `--yes` otherwise; takes the stack lock; `AUDIT seed …` line in the db log.
+- [x] **Bug fixed on the way:** `infra db template` said "new previews will be cloned from it" but `db_provision`
+  always passed an empty template, so previews were never cloned. Now they are. Templates can be per database
+  (`--db <service>:<inject_as>`); the app-wide one is used only when the app declares exactly one database.
+- [x] `auto_create: [preview|develop|staging]` per declared database: the deploy creates it on first deploy (previews
+  from the template). prod is rejected by the parser. A database wiped on purpose is not brought back.
+- [ ] Console: Manage → "Seed database from…" (moved to **A6**).
+- [ ] e2e (needs the WSL box): seed pr-X from develop → N+1 visits; `--from prod` refused; no `*.dump` under `/tmp`,
+  `$STATE_DIR`, `$DEPLOY_ROOT`. Verified so far against a real Postgres 16 with a docker shim (template clone +
+  ownership, seed data + ownership, every guard, auto_create first deploy / redeploy / after wipe / wrong class).
 
 ### 4. Multi-project management polish
 
@@ -99,6 +99,74 @@ Each deployment environment has its own `<stack>_net`. Traefik joins networks fo
 - [ ] Pin remaining optional-profile image tags by digest and verify image provenance.
 - [ ] Review container scanning results and establish a documented vulnerability exception/update cadence.
 - [ ] Run shellcheck locally or in CI (the `lint.yml` workflow exists, but it hasn't been confirmed green on GitHub).
+
+### 8. Professional readiness roadmap (2026-12-06)
+
+**Goal:** an agent opens a PR → a preview with seeded data comes up without a human step → the agent can test it
+itself → the human reviews a working URL. Production is protected from everything previews do.
+
+Order matters: **A** is what makes the agentic workflow work, **B–C** are what make it safe to run real users on,
+**D–F** are what make it pleasant to operate. Do one item per PR; tick it here in the same PR.
+
+**Definition of "professionally usable"** (all must be true before onboarding a paying/real-user app):
+prod survives the loss of the server within a known RTO (rehearsed) · no preview can affect prod's CPU, RAM or DB ·
+CI lint/tests green on every PR · every deploy, seed, restore and access change is audited off-box · secrets are
+encrypted at rest and rotatable · someone gets paged when prod is down.
+
+#### A. Agent-ready PR loop
+
+- [x] **A1** `auto_create` preview databases (this PR).
+- [x] **A2** Preview template cloning actually works; per-database templates (this PR).
+- [ ] **A3** PR feedback on failure. The PR comment only appears on success. On failure, update the same comment with:
+  status, the last ~40 lines of redacted output, `MISSING` required vars, pending databases. Agents read this to fix
+  their own PR. Also set a GitHub Deployment status (`environment_url`) so the URL shows in the PR's checks.
+  *Accept:* a PR with a missing `required_env` gets a comment naming the key; e2e asserts the comment body.
+- [ ] **A4** Machine access to gated previews: a Keycloak client-credentials client limited to `class:preview`,
+  accepted by the preview gate as a bearer token. Lets CI and agents hit previews without a browser login.
+  *Accept:* token for app A cannot open app B's preview; token cannot open staging/prod.
+- [ ] **A5** Post-deploy check in `infra.yml` (`check: {service, cmd}`): a one-off container on the env's network runs
+  e.g. `npm run e2e -- --base-url $PREVIEW_URL` after rollout; result is a separate PR check. Fails don't roll back
+  previews, they just report.
+- [ ] **A6** Console "Seed database from…" (finishes item 3) and "Set template from…" with typed confirmation.
+- [ ] **A7** Sanitised template pipeline: `infra db template <app> --from <env> --scrub <sql>`: restore into a scratch DB,
+  run the scrub SQL, refuse if a configured PII check query returns rows, then promote to template. Never `--from prod`
+  without `--allow-prod`. Ship an example scrub file in app-kit.
+- [ ] **A8** Preview containment check: prove a preview never receives prod/staging-scoped variables or a prod DB URL
+  (test, not just convention); per-author preview cap so one agent can't take every slot.
+- [ ] **A9** `AGENTS.md` in this repo and in app-kit: conventions, how to run tests, never edit `inventory/`, how to read
+  the PR comment. Agents follow this file far more reliably than a README.
+
+#### B. Reliability
+
+- [ ] **B1** Restore drill as a scheduled job: monthly, restore the latest restic backup of each prod DB into a scratch DB,
+  run a row-count sanity query, alert on failure. A backup that has never been restored is not a backup.
+- [ ] **B2** Prod off the preview box: an inventory option for a separate prod Postgres (managed or second host) and
+  docs to move one app's prod over with `infra db dump/restore`. Removes the "runaway preview query slows prod" limit.
+- [ ] **B3** Two-server mode: `ROLE=previews|prod` in inventory, webhook routes by environment class. Agents' previews
+  live on a cheap box; prod on its own. (Bigger item; design doc first.)
+- [ ] **B4** DR rehearsal: rebuild a server from `bootstrap/` + backups on a fresh VPS, time it, write the RTO/RPO into
+  `docs/runbook.md`.
+- [ ] **B5** README "Known limits" is stale (rolling deploys + error-rate rollback already exist). Fix the text.
+
+#### C. Security
+
+- [ ] **C1** Make `lint.yml` green: existing warnings in `scripts/deploy.sh` (SC1087 at the `@$PG_CONTAINER[:/]` grep —
+  write `${PG_CONTAINER}`), SC2034 on `SCRIPT_NAME`/loop vars across scripts. Then make lint + `local/test-manifest-parser.sh`
+  + the Python unit tests required checks on `main`.
+- [ ] **C2** Secrets at rest: encrypt `/etc/infra/secrets` with age/sops, key only on the host; `infra secrets rotate`.
+- [ ] **C3** Audit log shipped off-box (webhook/S3/Loki) and append-only; include seed/restore/template/access changes.
+- [ ] **C4** Finish item 7 (digest pins, Trivy cadence) and the constrained deploy executor.
+
+#### D. Operations
+
+- [ ] **D1** `infra project report` + console summary (item 4).
+- [ ] **D2** Prod uptime alerting with escalation (Uptime Kuma → phone/push), not just a chat webhook.
+- [ ] **D3** Capacity doc: measured RAM/CPU per preview, recommended `MAX_PREVIEWS` per VPS size.
+
+#### E. Releases & docs
+
+- [ ] **E1** Version the reusable workflows (`v1` tag, changelog); app-kit pins `@v1` instead of `@main`.
+- [ ] **E2** One-page "operate this in 10 minutes a week" checklist in `docs/runbook.md`.
 
 ---
 

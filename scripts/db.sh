@@ -14,8 +14,13 @@
 #   infra db psql     <app> <env> [--db <id>]
 #   infra db dump     <app> <env> [out-file] [--db <id>]
 #   infra db restore  <app> <env> <dump-file> [--db <id>] [--i-really-mean-prod]   OVERWRITES that database's data
-#   infra db template <app> <dump-file>            set the seed previews are cloned from
-#   infra db drop-template <app>
+#   infra db seed     <app> <target-env> --from <source-env> [--db <id>] [--allow-prod] [--yes]
+#                                                  copy one environment's data into another (streamed, no file)
+#   infra db template <app> <dump-file> [--db <id>]  set the seed new previews are cloned from
+#   infra db drop-template <app> [--db <id>]
+#
+# A template without --db applies only to apps that declare exactly one database; with several, give
+# each one its own (--db <service>:<inject_as>) so a database is never cloned from another one's data.
 #
 # After create/wipe, apply with `infra redeploy <app> <env>` (the console does this for you).
 # The template must come from a SANITISED dump (no real user data).
@@ -81,7 +86,7 @@ case $action in
   info)
     app=${1:?app}; env=${2:?env}; need_stack "$app" "$env"
     rows=$(declared_of "$app" "$env"); items=()
-    while IFS='|' read -r -u 3 id svc inject name fixed; do
+    while IFS='|' read -r -u 3 id svc inject name fixed _auto; do
       [[ -n $id ]] || continue
       created=false; exists=false wiped=false; size=""
       db_is_created "$SD" "$name" && created=true
@@ -104,12 +109,13 @@ case $action in
     app=${1:?app}; env=${2:?env}; need_stack "$app" "$env"
     rows=$(declared_of "$app" "$env"); n=0
     [[ -n $rows ]] || die "infra.yml declares no databases for $app"
-    while IFS='|' read -r -u 3 id svc inject name fixed; do
+    ndecl=$(grep -c . <<< "$rows")
+    while IFS='|' read -r -u 3 id svc inject name fixed _auto; do
       [[ -n $id ]] || continue
       [[ -z $DBID || $DBID == "$id" ]] || continue
       if [[ -z $DBID ]] && db_is_created "$SD" "$name"; then continue; fi    # all: only the missing ones
       log "creating $id → $name"
-      db_provision "$SD" "$name" "$fixed" "$(env_class "$env")"
+      db_provision_declared "$SD" "$app" "$env" "$id" "$name" "$fixed" "$ndecl"
       n=$((n + 1))
     done 3<<< "$rows"
     (( n )) || { [[ -z $DBID ]] && { log "all declared databases already exist"; exit 0; }; die "no declared database '$DBID'"; }
@@ -122,7 +128,7 @@ case $action in
     if [[ $env == prod && ${3:-} != --i-really-mean-prod ]]; then die "refusing to wipe prod without --i-really-mean-prod"; fi
     acquire_lock "$(stack_name "$app" "$env")"
     rows=$(declared_of "$app" "$env"); n=0
-    while IFS='|' read -r -u 3 id svc inject name fixed; do
+    while IFS='|' read -r -u 3 id svc inject name fixed _auto; do
       [[ -n $id ]] || continue
       [[ -z $DBID || $DBID == "$id" ]] || continue
       db_is_created "$SD" "$name" || continue
@@ -194,24 +200,72 @@ case $action in
       --no-owner --role="$db" < "$file"
     ;;
 
+  seed)
+    # Copy one environment's data into another of the same app, streamed: pg_dump | pg_restore, no file
+    # ever touches the disk. Runs in one transaction, so a failure leaves the target as it was.
+    app=${1:?app}; env=${2:?target env}; shift 2; need_stack "$app" "$env"
+    from="" allow_prod=false yes=false
+    while (( $# )); do
+      case $1 in
+        --from)       from=${2:?--from needs a source environment}; shift 2 ;;
+        --allow-prod) allow_prod=true; shift ;;
+        --yes)        yes=true; shift ;;
+        *) die "unknown option $1" ;;
+      esac
+    done
+    [[ -n $from ]] || die "--from <source-env> is required"
+    validate_name env "$from"
+    [[ $from != "$env" ]] || die "source and target are the same environment"
+    [[ $env != prod ]] || die "refusing to seed INTO prod — use 'infra db restore' with --i-really-mean-prod if you really mean it"
+    if [[ $from == prod && $allow_prod != true ]]; then
+      die "the source is PROD (real user data) — add --allow-prod if you really mean it; prefer a sanitised template (infra db template)"
+    fi
+    [[ -d $(stack_dir "$app" "$from") ]] || die "$app/$from is not deployed"
+
+    src=$(db_name_of "$app" "$from")
+    [[ -n $DBID ]] || DBID=$(pick_row "$app" "$from" | cut -d'|' -f1)   # same database on both sides
+    trow=$(pick_row "$app" "$env") || die "$app/$env does not declare $DBID"
+    IFS='|' read -r _ _ _ dst _ <<< "$trow"
+    db_is_created "$SD" "$dst" || die "database $DBID of $app/$env is not created — create it first (infra db create $app $env --db $DBID)"
+    db_exists "$src" || die "source database $src is missing in postgres"
+    db_exists "$dst" || die "target database $dst is missing in postgres — redeploy $app/$env"
+
+    if [[ $yes != true ]]; then
+      [[ -t 0 ]] || die "this replaces all data in $app/$env ($DBID) — pass --yes to confirm non-interactively"
+      read -r -p "Replace ALL data in $app/$env ($DBID) with $app/$from? Type '$app/$env' to confirm: " answer
+      [[ $answer == "$app/$env" ]] || die "not confirmed"
+    fi
+
+    acquire_lock "$(stack_name "$app" "$env")"
+    log "AUDIT seed $app/$env ($DBID) from $app/$from by ${SUDO_USER:-${USER:-unknown}}"
+    docker exec "$PG_CONTAINER" pg_dump -U postgres -Fc "$src" \
+      | docker exec -i "$PG_CONTAINER" pg_restore -U postgres -d "$dst" --clean --if-exists \
+          --no-owner --role="$dst" --single-transaction --exit-on-error \
+      || die "seed failed — $app/$env was left unchanged"
+    log "seeded $app/$env ($DBID) from $app/$from — restart the app if it caches data: infra redeploy $app $env"
+    ;;
+
   template)
     app=${1:?app}; file=${2:?dump file required}
     validate_name app "$app"
     [[ -f $file ]] || die "no such file: $file"
-    tpl=$(db_template_name "$app"); owner=$(db_template_owner "$app")
+    if [[ -n $DBID ]]; then
+      [[ -d $DEPLOY_ROOT/$app ]] || warn "$app has no deployed environment yet; --db $DBID is not checked against infra.yml"
+    fi
+    tpl=$(db_template_name "$app" "$DBID"); owner=$(db_template_owner "$app" "$DBID")
     if ! role_exists "$owner"; then psql_admin -c "CREATE ROLE \"$owner\" NOLOGIN"; fi
     psql_admin -c "DROP DATABASE IF EXISTS \"$tpl\" WITH (FORCE)"
     psql_admin -c "CREATE DATABASE \"$tpl\" OWNER \"$owner\""
     docker exec -i "$PG_CONTAINER" pg_restore -U postgres -d "$tpl" --no-owner --role="$owner" < "$file"
     psql_admin -c "ALTER DATABASE \"$tpl\" WITH ALLOW_CONNECTIONS false"
-    log "template $tpl ready — new previews of $app will be cloned from it"
+    log "template $tpl ready — new previews of $app${DBID:+ ($DBID)} will be cloned from it"
     ;;
 
   drop-template)
     app=${1:?app}; validate_name app "$app"
-    tpl=$(db_template_name "$app")
+    tpl=$(db_template_name "$app" "$DBID")
     psql_admin -c "DROP DATABASE IF EXISTS \"$tpl\" WITH (FORCE)"
-    owner=$(db_template_owner "$app")
+    owner=$(db_template_owner "$app" "$DBID")
     if role_exists "$owner"; then psql_admin -c "DROP ROLE \"$owner\""; fi
     ;;
 

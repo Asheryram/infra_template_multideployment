@@ -24,11 +24,15 @@ services:
     required_env: []
     #  - JWT_SECRET
 
-    # Declares databases this service needs. They are NOT created automatically: use the console's
-    # Database button (or `infra db create`) per environment. Once created, the URL is injected as the
-    # named variable on the next deploy (the console redeploys for you).
+    # Declares databases this service needs. By default they are NOT created automatically: use the
+    # console's Database button (or `infra db create`) per environment. Once created, the URL is injected
+    # as the named variable on the next deploy (the console redeploys for you).
+    # `auto_create` lists environment classes (preview, develop, staging — never prod) where the deploy
+    # creates the database itself. Previews are cloned from the app's sanitised seed template when the
+    # operator has set one (`infra db template`), otherwise they start empty and your migrations run.
     databases: []
     #  - inject_as: DATABASE_URL
+    #    auto_create: [preview] # a fresh database for every pull request, no manual step
     #  - inject_as: ANALYTICS_DATABASE_URL
     #    password: analytics    # optional: fixed password instead of a generated one
 

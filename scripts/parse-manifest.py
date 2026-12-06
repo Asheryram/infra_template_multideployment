@@ -192,6 +192,23 @@ def err(msg):
     print(f"ERROR: {msg}", file=sys.stderr)
     sys.exit(1)
 
+# Environment classes a deploy may create a declared database for without a manual step.
+# prod is deliberately not allowed: a pull request must never be able to create a prod database.
+AUTO_CREATE_CLASSES = ('preview', 'develop', 'staging')
+
+
+def _auto_create(db):
+    """auto_create as a list of class names; accepts a list or a single string."""
+    v = db.get('auto_create') if isinstance(db, dict) else None
+    if v in (None, '', []):
+        return []
+    if isinstance(v, str):
+        v = [v]
+    if not isinstance(v, list):
+        err("database 'auto_create' must be a list of environment classes")
+    return [str(c) for c in v]
+
+
 def validate(manifest):
     name = manifest.get('name')
     if not name or not NAME_RE.match(str(name)):
@@ -232,6 +249,13 @@ def validate(manifest):
             pw = db.get('password')
             if pw is not None and not re.match(r'^[A-Za-z0-9._~-]{8,128}$', str(pw)):
                 err(f"service {svc!r}: database 'password' must be 8-128 URL-safe characters [A-Za-z0-9._~-]")
+            for cls in _auto_create(db):
+                if cls == 'prod':
+                    err(f"service {svc!r}: database 'auto_create' cannot include prod — create prod databases "
+                        "deliberately (console or `infra db create`)")
+                if cls not in AUTO_CREATE_CLASSES:
+                    err(f"service {svc!r}: database 'auto_create' entries must be one of "
+                        f"{', '.join(AUTO_CREATE_CLASSES)} (got {cls!r})")
 
         hp = cfg.get('health_path', '')
         if hp and not str(hp).startswith('/'):
@@ -370,10 +394,10 @@ def emit_service(manifest, svc):
 
 
 def emit_databases(manifest):
-    """One line per declared database: <service>|<inject_as>|<fixed password or empty>."""
+    """One line per declared database: <service>|<inject_as>|<fixed password or empty>|<auto_create classes, comma-separated>."""
     for svc, cfg in manifest['services'].items():
         for db in cfg.get('databases') or []:
-            print(f"{svc}|{db['inject_as']}|{db.get('password') or ''}")
+            print(f"{svc}|{db['inject_as']}|{db.get('password') or ''}|{','.join(_auto_create(db))}")
 
 
 def emit_field(manifest, field):
