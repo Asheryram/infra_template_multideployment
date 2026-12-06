@@ -2,6 +2,21 @@
 
 All commands run on the server. `infra` works for any user in the `deploy` group. Use `sudo -u deploy infra …` from the admin account. **Installing from scratch?** See [runbook-fresh-install.md](runbook-fresh-install.md).
 
+## Ten minutes a week
+
+Do this every week, in this order. If a step shows something you don't understand, stop and read that section below.
+
+| Check | Command | What "good" looks like |
+|---|---|---|
+| Host is healthy | `infra host-check` | no alerts; disk under `DISK_ALERT_PCT` |
+| Nothing is stuck | `infra list` | every environment has its containers up; no preview older than `PREVIEW_TTL_DAYS` |
+| Backups ran and left the server | `ls -t /srv/backups \| head -3` and `restic snapshots --latest 3` | last night's folder and snapshot exist |
+| A restore still works | `infra db restore-drill` (once a month) | `restore drill OK` for every prod database |
+| Failed deploys | `grep -i 'BLOCKED\|failed' /var/log/infra/deploy.log \| tail` | nothing you didn't already know about |
+| Who changed access or data | `grep AUDIT /var/log/infra/db.log \| tail`; console → Audit | only changes you expect |
+| Updates | `apt list --upgradable 2>/dev/null \| wc -l`; Dependabot PRs on this repo | security updates applied (dedicated hosts do this unattended) |
+| Certificates | `infra platform cert status` | more than 30 days left |
+
 ## Add a new app
 1. The team copies `app-kit/.infradeploy/` and `app-kit/.github/` into their repo and sets `name:` (unique on the server) and the services in `.infradeploy/infra.yml`.
 2. Register the repo: `sudo -u deploy infra project add <app> --repo <owner/repo> --gh-token <token>` (`<app>` = the `name:`). The GitOps watcher (`systemctl restart infra-gitops`) then deploys on every push. For the GitHub Actions webhook path, save the one-time `INFRA_WEBHOOK_URL` / `INFRA_WEBHOOK_SECRET` output as repository Actions secrets instead.

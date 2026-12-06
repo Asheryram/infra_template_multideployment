@@ -149,5 +149,6 @@ More in the [runbook](docs/runbook.md).
 ## Known limits
 
 - **One server = one point of failure.** Backups and a rebuild from `bootstrap/` are your recovery plan. Practise it on the VM.
-- **Brief blip on deploy.** `compose up` replaces the container, which takes a second or two for previews and prod alike. Zero-downtime prod needs blue/green (see architecture doc).
-- **Shared Postgres.** It's efficient, but a runaway query in a preview can slow prod. Move prod to managed Postgres when it matters and set its connection string as a production app variable.
+- **Short gap on develop and preview deploys.** They replace containers in place (a second or two). prod and staging deploy *rolling*: the new version starts next to the old one, is watched for errors, and is rolled back automatically if it fails ([docs/zero-downtime-deploys.md](docs/zero-downtime-deploys.md)).
+- **Shared Postgres.** Preview roles get a 5-connection limit and a 10 s statement timeout, but they still share CPU and disk with prod. Before real users, move prod to a managed Postgres (or a second host) and set its connection string as a production app variable. Tracked as PLAN item B2.
+- **Previews run code from pull requests on the same host as prod.** Containers are isolated (own network, CPU/RAM/pid limits, `no-new-privileges`), and fork PRs never deploy. Agents and collaborators who can push branches can still run code next to prod: keep prod on its own server once you rely on it (PLAN item B3).

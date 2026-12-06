@@ -38,7 +38,7 @@ services:
     health_path: /api/health
     required_env: [JWT_SECRET]          # deploy is blocked until set
     databases:
-      - inject_as: DATABASE_URL         # created + injected automatically
+      - inject_as: DATABASE_URL         # injected once created; auto_create: [preview] creates it per PR
   web:
     image: ghcr.io/your-org/myapp-web
     port: 80
