@@ -34,7 +34,7 @@ jobs:
           token=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$CP" | jq -r .value)
           code=$(curl -sS -o plan.json -w '%{http_code}' -X POST "$CP/api/v1/plan" -H "Authorization: Bearer $token" \
                    -H 'Content-Type: application/json' -d "$(jq -n --arg project "$PROJECT" '{project:$project}')")
-          [[ $code == 200 ]] || { echo "::error::the control plane refused (HTTP $code): $(cat plan.json)"; exit 1; }
+          [[ $code == 200 ]] || { echo "::error::the control plane refused (HTTP $code): $(head -c 300 plan.json)"; exit 1; }
           if [[ $(jq -r .deploy plan.json) == true ]]; then
             env=$(jq -r .env plan.json)
             [[ $env =~ ^(prod|staging|develop|pr-[1-9][0-9]{0,6})$ ]] || { echo "::error::unexpected environment '$env'"; exit 1; }
