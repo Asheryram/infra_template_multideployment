@@ -1,56 +1,56 @@
 {
- "duration": 89.0,
+ "duration": 91.0,
  "fps": 30,
  "scenes": [
   {
    "name": "problem",
    "start": 0.0,
-   "end": 12.0
+   "end": 13.1
   },
   {
    "name": "reveal",
-   "start": 12.0,
-   "end": 18.5
+   "start": 13.1,
+   "end": 19.6
   },
   {
    "name": "pipeline",
-   "start": 18.5,
-   "end": 28.5
+   "start": 19.6,
+   "end": 28.4
   },
   {
    "name": "server",
-   "start": 28.5,
-   "end": 37.5
+   "start": 28.4,
+   "end": 38.6
   },
   {
    "name": "isolated",
-   "start": 37.5,
-   "end": 46.5
+   "start": 38.6,
+   "end": 47.0
   },
   {
    "name": "data",
-   "start": 46.5,
-   "end": 57.5
+   "start": 47.0,
+   "end": 58.6
   },
   {
    "name": "access",
-   "start": 57.5,
-   "end": 65.5
+   "start": 58.6,
+   "end": 66.4
   },
   {
    "name": "agents",
-   "start": 65.5,
-   "end": 74.5
+   "start": 66.4,
+   "end": 74.2
   },
   {
    "name": "ship",
-   "start": 74.5,
-   "end": 81.0
+   "start": 74.2,
+   "end": 80.2
   },
   {
    "name": "close",
-   "start": 81.0,
-   "end": 89.0
+   "start": 80.2,
+   "end": 91.0
   }
  ],
  "lines": [
@@ -58,73 +58,141 @@
    "id": "l01",
    "start": 1.0,
    "end": 3.79,
-   "text": "Your coding agent just opened a pull request."
+   "text": "Your coding agent just opened a pull request.",
+   "phrases": [
+    1.02,
+    2.2
+   ]
   },
   {
    "id": "l02",
-   "start": 4.5,
-   "end": 6.72,
-   "text": "The code looks right. The checks are green."
+   "start": 4.3,
+   "end": 6.52,
+   "text": "The code looks right. The checks are green.",
+   "phrases": [
+    4.32,
+    5.46
+   ]
   },
   {
    "id": "l03",
-   "start": 8.4,
-   "end": 9.96,
-   "text": "But does the app actually work?"
+   "start": 7.5,
+   "end": 12.39,
+   "text": "But does the app actually work? And will that database migration survive production?",
+   "phrases": [
+    7.52,
+    9.46
+   ]
   },
   {
    "id": "l04",
-   "start": 13.78,
-   "end": 17.03,
-   "text": "Meet Shiplet. Every pull request becomes a running app."
+   "start": 13.6,
+   "end": 18.92,
+   "text": "Meet Shiplet. Every pull request becomes a running app, so you know it works before it ships.",
+   "phrases": [
+    13.62,
+    14.8,
+    17.06
+   ]
   },
   {
    "id": "l05",
-   "start": 19.8,
-   "end": 26.6,
-   "text": "Push a change and GitHub builds it. Shiplet sends it to your server, and the preview link appears on the pull request."
+   "start": 20.1,
+   "end": 26.71,
+   "text": "Push a change, and GitHub builds it. Shiplet runs it on your server, and the link lands right on the pull request.",
+   "phrases": [
+    20.12,
+    22.62,
+    24.36
+   ]
   },
   {
    "id": "l06",
-   "start": 29.3,
-   "end": 35.73,
-   "text": "Your apps and databases run on your own server. The agent there only calls out, so you open no ports."
+   "start": 28.9,
+   "end": 37.57,
+   "text": "Your apps and data run on your own server. Only your server can read your secrets, and the agent only calls out, so there are no ports to open.",
+   "phrases": [
+    28.92,
+    31.88,
+    34.22,
+    35.94
+   ]
   },
   {
    "id": "l07",
-   "start": 38.3,
-   "end": 44.81,
-   "text": "Each pull request gets its own app and its own database, apart from production. Close it, and it's cleaned up."
+   "start": 39.1,
+   "end": 46.08,
+   "text": "Every pull request gets its own app and its own database. Break anything in a preview. Production stays untouched.",
+   "phrases": [
+    39.12,
+    42.9,
+    44.4
+   ]
   },
   {
    "id": "l08",
-   "start": 47.3,
-   "end": 55.45,
-   "text": "Previews start from data you choose, cleaned by your own rules. Secrets are encrypted in your browser, and only your server can read them."
+   "start": 47.5,
+   "end": 57.06,
+   "text": "Previews start from data shaped like production, cleaned by your own rules. So every migration is tested on real-looking data, before it reaches production.",
+   "phrases": [
+    47.52,
+    50.28,
+    52.36,
+    55.62
+   ]
   },
   {
    "id": "l09",
-   "start": 58.45,
-   "end": 65.14,
-   "text": "Your team signs in to open previews. Share a link that expires, or give a coding agent its own token."
+   "start": 59.1,
+   "end": 65.79,
+   "text": "Your team signs in to open previews. Share a link that expires, or give a coding agent its own token.",
+   "phrases": [
+    59.12,
+    61.9,
+    63.62
+   ]
   },
   {
    "id": "l10",
-   "start": 67.9,
-   "end": 74.09,
-   "text": "When something breaks, the agent reads why, pushes a fix, and the preview updates. You decide when it ships."
+   "start": 67.1,
+   "end": 73.29,
+   "text": "When something breaks, the agent reads why, pushes a fix, and the preview updates. You decide when it ships.",
+   "phrases": [
+    67.12,
+    68.18,
+    71.98
+   ]
   },
   {
    "id": "l11",
-   "start": 76.3,
-   "end": 80.43,
-   "text": "Merge, and production deploys from main. The preview cleans itself up."
+   "start": 74.7,
+   "end": 79.28,
+   "text": "Merge with confidence. You've already seen it run. And the preview cleans itself up.",
+   "phrases": [
+    74.72,
+    76.22,
+    77.72
+   ]
   },
   {
    "id": "l12",
-   "start": 83.0,
-   "end": 86.56,
-   "text": "Code. Preview. Review. Ship. Shiplet."
+   "start": 80.8,
+   "end": 82.33,
+   "text": "Take the fear out of shipping.",
+   "phrases": [
+    80.82
+   ]
+  },
+  {
+   "id": "l13",
+   "start": 83.2,
+   "end": 86.76,
+   "text": "Code. Preview. Review. Ship. Shiplet.",
+   "phrases": [
+    83.2,
+    83.94,
+    86.0
+   ]
   }
  ],
  "cues": [
@@ -133,7 +201,7 @@
    "type"
   ],
   [
-   3.2,
+   3.0,
    "type"
   ],
   [
@@ -141,155 +209,183 @@
    "check"
   ],
   [
-   5.9,
+   5.8,
    "check"
   ],
   [
-   6.4,
+   6.2,
    "check"
   ],
   [
-   9.6,
+   7.4,
    "doubt"
   ],
   [
-   12.0,
+   13.1,
    "whoosh"
   ],
   [
-   13.4,
+   13.45,
    "impact"
   ],
   [
-   18.5,
+   19.6,
    "whoosh"
   ],
   [
-   20.2,
+   20.3,
    "tick"
   ],
   [
-   21.6,
+   21.5,
    "tick"
   ],
   [
-   23.0,
+   22.75,
    "tick"
   ],
   [
-   24.4,
+   23.6,
    "tick"
   ],
   [
-   25.6,
+   24.8,
    "ready"
   ],
   [
-   28.5,
+   28.4,
    "whoosh"
   ],
   [
-   29.6,
-   "tick"
-  ],
-  [
-   31.2,
-   "pulse"
-  ],
-  [
-   32.8,
-   "pulse"
-  ],
-  [
-   37.5,
-   "whoosh"
-  ],
-  [
-   38.6,
-   "tick"
-  ],
-  [
-   39.4,
-   "tick"
-  ],
-  [
-   40.2,
-   "tick"
-  ],
-  [
-   43.8,
-   "close"
-  ],
-  [
-   46.5,
-   "whoosh"
-  ],
-  [
-   48.2,
-   "tick"
-  ],
-  [
-   52.6,
+   33.1,
    "lock"
   ],
   [
-   57.5,
+   34.5,
+   "pulse"
+  ],
+  [
+   35.3,
+   "pulse"
+  ],
+  [
+   36.1,
+   "tick"
+  ],
+  [
+   38.6,
    "whoosh"
   ],
   [
-   58.8,
+   39.7,
    "tick"
   ],
   [
-   61.6,
+   41.5,
    "tick"
   ],
   [
-   63.4,
-   "tick"
-  ],
-  [
-   65.5,
-   "whoosh"
-  ],
-  [
-   66.6,
+   43.2,
    "error"
   ],
   [
-   69.8,
+   44.6,
+   "check"
+  ],
+  [
+   47.0,
+   "whoosh"
+  ],
+  [
+   47.9,
    "tick"
   ],
   [
-   71.4,
+   49.55,
+   "tick"
+  ],
+  [
+   50.6,
+   "tick"
+  ],
+  [
+   51.5,
+   "tick"
+  ],
+  [
+   53.0,
+   "tick"
+  ],
+  [
+   54.4,
    "ready"
   ],
   [
-   72.8,
+   55.7,
+   "check"
+  ],
+  [
+   58.6,
+   "whoosh"
+  ],
+  [
+   59.6,
+   "tick"
+  ],
+  [
+   62.15,
+   "tick"
+  ],
+  [
+   63.95,
+   "tick"
+  ],
+  [
+   66.4,
+   "whoosh"
+  ],
+  [
+   66.8,
+   "error"
+  ],
+  [
+   68.4,
+   "tick"
+  ],
+  [
+   69.6,
+   "tick"
+  ],
+  [
+   70.8,
+   "ready"
+  ],
+  [
+   72.3,
    "approve"
   ],
   [
-   74.5,
+   74.2,
    "whoosh"
   ],
   [
-   75.6,
+   75.0,
    "merge"
   ],
   [
-   77.4,
+   76.5,
    "ready"
   ],
   [
-   79.2,
+   78.0,
    "close"
   ],
   [
-   81.0,
+   80.2,
    "whoosh"
   ],
   [
-   85.8,
+   86.0,
    "impact"
   ]
  ]

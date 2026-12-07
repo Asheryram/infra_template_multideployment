@@ -1,225 +1,315 @@
 import React from "react";
+import { Easing } from "remotion";
 import { C, F, Mark, Sonar } from "../theme";
-import { Camera, Card, Illustrative, Packet, Pill, Stage, Words, mono, useClock } from "./kit";
+import { Avatar, Browser, Check, Db, Headline, Kicker, LockGlyph, Node, OUT, Packet, Pill, Screen, Stage, Tag, Wire, box, mix, mono, panel,
+  rgba, said, union, useClock } from "./kit";
 
-const Kicker = ({ text, clock, at }: { text: string; clock: ReturnType<typeof useClock>; at: number }) => {
-  const p = clock.p(at);
-  return <div style={{ position: "absolute", left: 80, top: 56, ...mono(18, C.beacon), opacity: p, transform: `translateY(${(1 - p) * 8}px)` }}>{text}</div>;
-};
+const URL_PROJECT = "shiplet.yramz.site/o/acme/projects/hello-infra";
 
-// ── 1. the problem: green checks, but nobody has seen it run ──────────────────────────────────────────────────────
+// ── 1. the problem: green checks, a migration nobody has run on real data ─────────────────────────────────────────────
 export function Problem() {
   const c = useClock("problem");
-  const code = [
-    ["+", "export async function saveCart(user, items) {"],
-    ["+", "  const cart = await db.carts.upsert({ userId: user.id })"],
-    ["+", "  await db.cartItems.insertMany(items.map(toRow(cart)))"],
-    ["+", "  return cart"],
-    ["+", "}"],
-  ];
-  const typed = c.k(1.2, 4.2, 0, code.reduce((n, [, l]) => n + l.length, 0));
+  const sql = ["ALTER TABLE customers", "  ADD COLUMN tier text;", "ALTER TABLE orders", "  ADD COLUMN points int DEFAULT 0;"];
+  const total = sql.reduce((n, l) => n + l.length, 0);
+  const typed = c.k(1.8, 4.1, 0, total, Easing.linear);
+  const back = c.k(6.7, 7.5);                                   // the scene steps back for the questions
+  const pr = c.e(1.0, 0.8), checks = c.e(4.4, 0.7), cursor = c.e(1.8, 0.2) * (1 - c.e(4.15, 0.3));
   let left = typed;
-  const doubt = c.k(8.2, 8.9);
-  return (<Stage glow={C.sky} light={0.35}>
-    <div style={{ position: "absolute", inset: 0, filter: `blur(${doubt * 5}px)` }}>
-    <Camera name="problem" keys={[{ at: 0, rx: 16, ry: -14, z: -60 }, { at: 8, rx: 8, ry: 2, z: 20 }, { at: 12, rx: 4, ry: 6, z: 60 }]}>
-      <Card z={0} style={{ left: 120, top: 150, width: 640, height: 330, padding: 0, overflow: "hidden" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "12px 16px", borderBottom: `1px solid ${C.ropeSoft}`, background: "rgba(5,11,21,.6)" }}>
-          {[C.flare, C.beacon, C.sea].map((col) => <span key={col} style={{ width: 10, height: 10, borderRadius: 5, background: col, opacity: 0.7 }} />)}
-          <span style={{ ...mono(14), marginLeft: 10 }}>cart.ts · written by coding-agent</span>
+  const rows: [string, number, string][] = [["lint", 5.4, ""], ["unit tests", 5.8, "on an empty test database"], ["build", 6.2, ""]];
+  return (
+    <Stage glow={C.sky} light={0.5 - 0.3 * back}>
+      <div style={{ position: "absolute", inset: 0, opacity: 1 - 0.94 * back }}>
+        <div style={{ position: "absolute", left: 96, top: 148, width: 650, ...panel, opacity: pr, transform: `translateY(${(1 - pr) * 26}px)` }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 14, padding: "20px 26px 16px" }}>
+            <Avatar who="coding-agent" size={42} />
+            <div>
+              <div style={{ fontSize: 18, color: C.mist }}>coding-agent opened pull request #42</div>
+              <div style={{ fontFamily: F.display, fontWeight: 700, fontSize: 31, marginTop: 2 }}>Add loyalty points</div>
+            </div>
+          </div>
+          <div style={{ margin: "0 26px 24px", borderRadius: 12, background: "#050c18", border: `1px solid ${C.ropeSoft}`, overflow: "hidden" }}>
+            <div style={{ padding: "10px 16px", borderBottom: `1px solid ${C.ropeSoft}`, ...mono(17, C.mist) }}>migrations/042_loyalty.sql</div>
+            <div style={{ padding: "14px 16px 18px", ...mono(21, C.foam), lineHeight: 1.75, minHeight: 4 * 21 * 1.75 }}>
+              {sql.map((ln, i) => {
+                const shown = Math.max(0, Math.min(ln.length, Math.floor(left)));
+                // the cursor sits where the typing is, and stays at the end once it is done, fading out there
+                const typing = (left > 0 && left < ln.length) || (i === sql.length - 1 && left >= ln.length);
+                left -= ln.length;
+                return (
+                  <div key={i} style={{ whiteSpace: "pre", height: 21 * 1.75 }}>
+                    <span style={{ color: C.sea, marginRight: 14, opacity: shown ? 1 : 0 }}>+</span>{ln.slice(0, shown)}
+                    {typing && <span style={{ display: "inline-block", width: 11, height: 22, marginLeft: 1, verticalAlign: -3, background: C.beacon, opacity: cursor }} />}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         </div>
-        <div style={{ padding: "18px 20px", ...mono(17, C.foam), lineHeight: 1.9 }}>
-          {code.map(([sign, line], i) => {
-            const shown = Math.max(0, Math.min(line.length, Math.floor(left))); left -= line.length;
-            return <div key={i} style={{ whiteSpace: "pre", color: shown ? C.foam : "transparent" }}>
-              <span style={{ color: C.sea, marginRight: 14 }}>{shown ? sign : " "}</span>{line.slice(0, shown)}
-              {shown > 0 && shown < line.length && <span style={{ background: C.beacon, width: 9, display: "inline-block" }}>&nbsp;</span>}</div>;
+        <div style={{ position: "absolute", left: 792, top: 188, width: 396, padding: "20px 26px 12px", ...panel, opacity: checks, transform: `translateY(${(1 - checks) * 26}px)` }}>
+          <div style={{ fontFamily: F.display, fontWeight: 600, fontSize: 24, marginBottom: 6 }}>Checks</div>
+          {rows.map(([name, t, sub]) => {
+            const p = c.e(t, 0.45);
+            return (
+              <div key={name} style={{ display: "flex", alignItems: "center", gap: 14, padding: "13px 0", borderTop: `1px solid ${C.ropeSoft}` }}>
+                <Check p={p} size={30} />
+                <div>
+                  <div style={{ fontSize: 21, color: mix(p, C.mist, C.foam) }}>{name}</div>
+                  {sub && <div style={{ ...mono(15, C.fog), marginTop: 2 }}>{sub}</div>}
+                </div>
+                <span style={{ marginLeft: "auto", ...mono(17, C.sea), opacity: p }}>passed</span>
+              </div>
+            );
           })}
         </div>
-      </Card>
-      <Card z={70} edge={`${C.sky}66`} style={{ left: 800, top: 150, width: 360, padding: "18px 20px", opacity: c.p(2.4), transform: `translateZ(70px) translateY(${(1 - c.p(2.4)) * 20}px)` }}>
-        <div style={mono(14)}>pull request #42</div>
-        <div style={{ fontFamily: F.display, fontWeight: 600, fontSize: 24, margin: "6px 0 8px" }}>Add saved carts</div>
-        <div style={{ fontSize: 15, color: C.mist }}>opened by coding-agent · 3 files</div>
-      </Card>
-      <Card z={110} style={{ left: 820, top: 310, width: 330, padding: "14px 20px", opacity: c.p(4.8) }}>
-        {[["lint", 5.4], ["unit tests", 5.9], ["build", 6.4]].map(([n, t]) => {
-          const p = c.p(t as number, 14);
-          return <div key={n as string} style={{ display: "flex", alignItems: "center", gap: 12, padding: "7px 0", fontSize: 17 }}>
-            <span style={{ width: 22, height: 22, borderRadius: 11, display: "grid", placeItems: "center", fontSize: 13, fontWeight: 700,
-              background: `rgba(52,216,190,${0.18 * p})`, color: C.sea, transform: `scale(${0.6 + 0.4 * p})` }}>{p > 0.3 ? "✓" : ""}</span>
-            <span style={{ color: p > 0.3 ? C.foam : C.fog }}>{n}</span><span style={{ marginLeft: "auto", ...mono(13, C.sea), opacity: p }}>passed</span></div>;
-        })}
-      </Card>
-    </Camera>
-    </div>
-    <div style={{ position: "absolute", inset: 0, background: `rgba(4,9,18,${0.8 * doubt})` }} />
-    <div style={{ position: "absolute", left: 0, right: 0, top: 250, textAlign: "center" }}>
-      <Words text="Does the app actually work?" at={8.5} clock={c} size={68} style={{ display: "inline-block" }} />
-    </div>
-    {[["never run on a real server", 9.6, 220, 400, C.beacon], ["a shared test database", 10.0, 560, 430, C.beacon],
-      ["production keys within reach", 10.4, 860, 400, C.flare]].map(([t, at, x, y, col]) => {
-      const p = c.p(at as number);
-      return <div key={t as string} style={{ position: "absolute", left: x as number, top: (y as number) + (1 - p) * 14, opacity: p }}>
-        <Pill color={col as string}>{t as string}</Pill></div>;
-    })}
-  </Stage>);
+      </div>
+      <div style={{ position: "absolute", left: 0, right: 0, top: 206, textAlign: "center" }}>
+        <Kicker text="Green checks aren't proof." at={6.9} clock={c} size={26} />
+        <Headline text="Does the app actually work?" at={said("l03", 0)} clock={c} size={62} align="center" style={{ marginTop: 22 }} />
+        <Headline text={"Will the migration\nsurvive production?"} at={said("l03", 1)} clock={c} size={62} align="center" color={C.beacon} style={{ marginTop: 14 }} />
+      </div>
+      <Tag text="illustration" clock={c} at={1.0} out={6.8} />
+    </Stage>
+  );
 }
 
-// ── 2. the reveal ─────────────────────────────────────────────────────────────────────────────────────────────────
+// ── 2. the reveal ─────────────────────────────────────────────────────────────────────────────────────────────────────
 export function Reveal() {
   const c = useClock("reveal");
-  const draw = c.k(12.5, 13.4, 1, 0), wave = c.k(13.1, 13.7, 1, 0), flash = c.k(13.4, 14.4, 1, 0), ring = c.k(13.4, 14.6);
-  const word = c.p(13.6);
-  return (<Stage glow={C.beacon} light={0.25 + 0.4 * flash}>
-    <Camera name="reveal" keys={[{ at: 12, z: -120 }, { at: 18.5, z: 40 }]}>
-      <div style={{ position: "absolute", left: 0, right: 0, top: 170, display: "flex", justifyContent: "center", alignItems: "center", gap: 26 }}>
-        <div style={{ position: "relative", width: 120, height: 120 }}>
-          <div style={{ position: "absolute", inset: -40, borderRadius: "50%", border: `2px solid ${C.beacon}`, opacity: 0.7 * (1 - ring),
-            transform: `scale(${0.6 + ring * 1.8})` }} />
-          <svg width={120} height={120} viewBox="0 0 32 32" style={{ filter: `drop-shadow(0 0 ${18 * flash}px ${C.beacon})` }}>
-            <rect width="32" height="32" rx="8" fill={C.deck} stroke={C.rope} opacity={1 - draw * 0.8} />
-            <path d="M9 19.5 16 9l7 10.5" fill="none" stroke={C.beacon} strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round"
-              strokeDasharray="30" strokeDashoffset={30 * draw} />
-            <path d="M7 23.5c3 0 3-1.6 6-1.6s3 1.6 6 1.6 3-1.6 6-1.6" fill="none" stroke={C.sea} strokeWidth="2.2" strokeLinecap="round"
-              strokeDasharray="22" strokeDashoffset={22 * wave} />
-          </svg>
+  const L = 13.45;                                               // the logo lands on the impact
+  const draw = c.k(L - 0.5, L + 0.35, 1, 0, OUT), wave = c.k(L - 0.1, L + 0.6, 1, 0, OUT);
+  const flash = c.k(L, L + 1.4, 1, 0, Easing.out(Easing.quad)), ring = c.e(L, 1.5, Easing.out(Easing.quad));
+  const word = c.e(L + 0.1, 0.9);
+  return (
+    <Stage glow={C.beacon} light={0.35 + 0.6 * flash}>
+      <div style={{ position: "absolute", inset: 0 }}>
+        <div style={{ position: "absolute", left: 0, right: 0, top: 136, display: "flex", justifyContent: "center", alignItems: "center", gap: 30 }}>
+          <div style={{ position: "relative", width: 124, height: 124 }}>
+            <div style={{ position: "absolute", inset: -90, borderRadius: "50%", background: `radial-gradient(circle, ${rgba(C.beacon, 0.32 * flash)}, transparent 62%)` }} />
+            <div style={{ position: "absolute", inset: -30, borderRadius: "50%", border: `2px solid ${rgba(C.beacon, 0.7 * (1 - ring) * Math.min(1, ring * 8))}`,
+              transform: `scale(${0.6 + ring * 1.6})` }} />
+            <svg width={124} height={124} viewBox="0 0 32 32" style={{ position: "relative" }}>
+              <rect x={0.5} y={0.5} width={31} height={31} rx={8} fill={C.deck} stroke={C.rope} opacity={1 - draw * 0.85} />
+              <path d="M9 19.5 16 9l7 10.5" fill="none" stroke={C.beacon} strokeWidth={2.8} strokeLinecap="round" strokeLinejoin="round"
+                pathLength={1} strokeDasharray="1 2" strokeDashoffset={draw} opacity={Math.min(1, (1 - draw) * 6)} />
+              <path d="M7 23.5c3 0 3-1.6 6-1.6s3 1.6 6 1.6 3-1.6 6-1.6" fill="none" stroke={C.sea} strokeWidth={2.2} strokeLinecap="round"
+                pathLength={1} strokeDasharray="1 2" strokeDashoffset={wave} opacity={Math.min(1, (1 - wave) * 6)} />
+            </svg>
+          </div>
+          <div style={{ fontFamily: F.display, fontWeight: 700, fontSize: 120, lineHeight: 1, letterSpacing: "0.005em",
+            clipPath: `inset(-25% ${(1 - word) * 100}% -25% 0)`, transform: `translateX(${(1 - word) * -26}px)` }}>Shiplet</div>
         </div>
-        <div style={{ fontFamily: F.display, fontWeight: 700, fontSize: 112, letterSpacing: "0.01em", opacity: word,
-          transform: `translateX(${(1 - word) * -30}px)`, filter: `blur(${(1 - word) * 8}px)` }}>Shiplet</div>
+        <div style={{ position: "absolute", left: 0, right: 0, top: 358 }}>
+          <Headline text="Every pull request becomes a running app." at={said("l04", 1)} clock={c} size={46} weight={600} align="center" />
+          <Headline text="Know it works before it ships." at={said("l04", 2)} clock={c} size={52} align="center" color={C.beacon} style={{ marginTop: 18 }} />
+        </div>
       </div>
-      <div style={{ position: "absolute", left: 0, right: 0, top: 400, textAlign: "center" }}>
-        <Words text="Every pull request becomes a running app." at={14.9} clock={c} size={48} gap={0.09} style={{ display: "inline-block", fontWeight: 600 }} />
-      </div>
-    </Camera>
-  </Stage>);
+    </Stage>
+  );
 }
 
-// ── 3. pull request → running app ─────────────────────────────────────────────────────────────────────────────────
+// ── 3. push → build → Shiplet → your server → the link on the pull request ───────────────────────────────────────────
+function PushIcon({ color }: { color: string }) {
+  return <svg width={26} height={26} viewBox="0 0 26 26"><circle cx={13} cy={13} r={4.5} fill="none" stroke={color} strokeWidth={2.2} />
+    <path d="M2 13h6.5M17.5 13H24" stroke={color} strokeWidth={2.2} strokeLinecap="round" /></svg>;
+}
+function BoxIcon({ color }: { color: string }) {
+  return <svg width={26} height={26} viewBox="0 0 26 26"><path d="M13 3 22 7.5v11L13 23 4 18.5v-11z M4 7.5 13 12l9-4.5 M13 12v11" fill="none"
+    stroke={color} strokeWidth={2} strokeLinejoin="round" /></svg>;
+}
+export function ServerIcon({ color, size = 26 }: { color: string; size?: number }) {
+  return <svg width={size} height={size} viewBox="0 0 26 26"><rect x={3} y={4} width={20} height={7.5} rx={2} fill="none" stroke={color} strokeWidth={2} />
+    <rect x={3} y={14.5} width={20} height={7.5} rx={2} fill="none" stroke={color} strokeWidth={2} />
+    <circle cx={7.5} cy={7.75} r={1.3} fill={color} /><circle cx={7.5} cy={18.25} r={1.3} fill={color} /></svg>;
+}
+
 export function Pipeline() {
   const c = useClock("pipeline");
-  const nodes = [["pull request #42", "opened", 19.4], ["GitHub Actions", "builds the image", 20.2], ["Shiplet", "queues the deploy", 21.6],
-    ["agent on vps-1", "pulls and starts it", 23.0], ["preview pr-42", "running, own database", 24.4]] as const;
-  const X = (i: number) => 70 + i * 232, Y = 190;
-  const comment = c.p(25.6), browser = c.p(26.3);
-  return (<Stage glow={C.sea} light={0.3}>
-    <Kicker text="pull request → running app" clock={c} at={18.8} />
-    <Camera name="pipeline" keys={[{ at: 18.5, rx: 22, ry: -10, z: -40 }, { at: 25, rx: 14, ry: 0, z: 0 }, { at: 28.5, rx: 10, ry: 5, z: 30 }]}>
-      {nodes.map(([title, sub, at], i) => {
-        const p = c.p(at), lit = c.sec >= at;
-        return (<Card key={title} z={lit ? 30 : 0} edge={lit ? (i === 4 ? `${C.sea}aa` : `${C.beacon}88`) : C.rope}
-          style={{ left: X(i), top: Y, width: 200, padding: "16px 16px", opacity: 0.35 + 0.65 * p, transform: `translateZ(${lit ? 30 : 0}px)` }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            {i === 2 ? <Mark size={22} /> : i === 4 && lit ? <Sonar size={9} /> : <span style={{ width: 9, height: 9, borderRadius: 3, background: lit ? C.beacon : C.fog }} />}
-            <span style={{ fontFamily: F.display, fontWeight: 600, fontSize: 17 }}>{title}</span></div>
-          <div style={{ fontSize: 14, color: C.mist, marginTop: 8 }}>{sub}</div>
-        </Card>);
+  const nodes = [
+    { title: "git push", sub: "to pull request #42", at: 20.3, icon: (col: string) => <PushIcon color={col} /> },
+    { title: "GitHub Actions", sub: "builds the image", at: 21.5, icon: (col: string) => <BoxIcon color={col} /> },
+    { title: "Shiplet", sub: "sends the deploy", at: 22.75, icon: () => <Mark size={26} /> },
+    { title: "your server", sub: "runs preview pr-42", at: 23.6, icon: (col: string) => <ServerIcon color={col} /> },
+  ];
+  const X = (i: number) => 88 + i * 282, Y = 178, W = 252, H = 116;
+  const comment = c.e(24.4, 0.8);
+  return (
+    <Stage glow={C.sea} light={0.4}>
+      <Headline text="A live link on every pull request." at={19.95} clock={c} size={46} style={{ position: "absolute", left: 88, top: 64 }} />
+      {nodes.map((n, i) => {
+        const lit = c.e(n.at - 0.12, 0.5), vis = c.e(19.85 + i * 0.12, 0.7), col = i === 3 ? C.sea : C.beacon;
+        return (
+          <Node key={n.title} x={X(i)} y={Y} w={W} h={H} lit={lit} vis={vis} color={col}>
+            <div style={{ padding: "20px 20px 0", display: "flex", alignItems: "center", gap: 12 }}>
+              {n.icon(mix(lit, C.fog, col))}
+              <span style={{ fontFamily: F.display, fontWeight: 600, fontSize: 22, whiteSpace: "nowrap" }}>{n.title}</span>
+            </div>
+            <div style={{ padding: "8px 20px 0", fontSize: 18, color: mix(lit, C.fog, C.mist) }}>{n.sub}</div>
+          </Node>
+        );
       })}
-      {nodes.slice(1).map(([, , at], i) => (
-        <React.Fragment key={i}>
-          <div style={{ position: "absolute", left: X(i) + 200, top: Y + 42, width: 32, height: 2, background: c.sec >= at ? C.beacon : C.rope }} />
-          <Packet x1={X(i) + 196} y1={Y + 43} x2={X(i + 1) + 4} y2={Y + 43} t={c.k(at - 0.6, at)} />
-        </React.Fragment>))}
-      <Card z={120} edge={`${C.sea}88`} style={{ left: 120, top: 360, width: 520, padding: "18px 22px", opacity: comment,
-        transform: `translateZ(120px) translateY(${(1 - comment) * 40}px)` }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}><Mark size={22} /><span style={mono(14)}>comment on pull request #42</span></div>
-        <div style={{ fontFamily: F.display, fontWeight: 600, fontSize: 26, color: C.sea, margin: "10px 0 8px" }}>Preview ready</div>
-        <div style={{ ...mono(18, C.sea) }}>hello-infra-pr-42.apps.yramz.site</div>
-      </Card>
-      <Card z={170} style={{ left: 690, top: 330, width: 480, height: 250, padding: 0, overflow: "hidden", opacity: browser,
-        transform: `translateZ(170px) scale(${0.92 + 0.08 * browser})` }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 14px", background: "rgba(5,11,21,.7)", borderBottom: `1px solid ${C.ropeSoft}` }}>
-          {[0, 1, 2].map((k) => <span key={k} style={{ width: 9, height: 9, borderRadius: 5, background: C.rope }} />)}
-          <span style={{ ...mono(13, C.foam), marginLeft: 10, padding: "3px 10px", borderRadius: 6, background: C.hull }}>🔒 hello-infra-pr-42.apps.yramz.site</span>
+      {nodes.slice(1).map((n, i) => (
+        <React.Fragment key={n.title}>
+          <Wire x1={X(i) + W + 4} y1={Y + H / 2} x2={X(i + 1) - 4} y2={Y + H / 2} draw={c.k(n.at - 0.6, n.at - 0.2)} lit={c.e(n.at - 0.2, 0.4)} />
+          <Packet x1={X(i) + W - 10} y1={Y + H / 2} x2={X(i + 1) + 10} y2={Y + H / 2} t={c.k(n.at - 0.62, n.at - 0.05, 0, 1, Easing.inOut(Easing.quad))} />
+        </React.Fragment>
+      ))}
+      <div style={{ position: "absolute", left: 88, top: 368, width: 540, padding: "22px 26px", ...panel, border: `1px solid ${rgba(C.sea, 0.55)}`,
+        opacity: comment, transform: `translateY(${(1 - comment) * 40}px)` }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 12, fontSize: 18, color: C.mist }}><Mark size={26} />Shiplet commented on pull request #42</div>
+        <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 16 }}>
+          <Check p={c.e(24.8, 0.5)} size={34} />
+          <span style={{ fontFamily: F.display, fontWeight: 700, fontSize: 32, color: C.sea }}>Preview ready</span>
         </div>
-        <div style={{ padding: "22px 24px", background: "linear-gradient(160deg, #f5f7fb, #e8eef7)", color: "#13233a", height: "100%" }}>
-          <div style={{ fontFamily: F.display, fontWeight: 700, fontSize: 26 }}>Your cart</div>
-          <div style={{ fontSize: 15, color: "#4a5a70", margin: "4px 0 14px" }}>Saved carts · preview of pull request #42</div>
-          {[["Linen shirt", "GH₵ 240"], ["Canvas tote", "GH₵ 95"]].map(([n, pr], i) => (
-            <div key={n} style={{ display: "flex", justifyContent: "space-between", padding: "8px 0", borderTop: "1px solid #d5dde7", fontSize: 15,
-              opacity: c.p(26.8 + i * 0.25) }}><span>{n}</span><b>{pr}</b></div>))}
+        <div style={{ ...mono(21, C.sea), marginTop: 12 }}>hello-infra-pr-42.apps.yramz.site ↗</div>
+        <div style={{ fontSize: 17, color: C.mist, marginTop: 10 }}>its own app and database · updates on every push</div>
+      </div>
+      <Browser clock={c} frame={{ x: 668, y: 346, w: 524, h: 300 }} at={25.4} url="hello-infra-pr-42.apps.yramz.site">
+        <div style={{ padding: "22px 28px", color: "#13233a", fontFamily: F.sans }}>
+          <div style={{ fontFamily: F.display, fontWeight: 700, fontSize: 30 }}>Rewards</div>
+          <div style={{ fontSize: 19, color: "#45566c", marginTop: 4 }}>Ama, you have <b style={{ color: "#13233a" }}>240 points</b></div>
+          <div style={{ display: "flex", alignItems: "center", gap: 14, marginTop: 18 }}>
+            <span style={{ padding: "6px 14px", borderRadius: 999, background: "#ffb347", color: "#3a2400", fontWeight: 700, fontSize: 16 }}>Gold tier</span>
+            <div style={{ flex: 1, height: 10, borderRadius: 5, background: "#dbe3ee", overflow: "hidden" }}>
+              <div style={{ width: `${80 * c.e(26.0, 1.2)}%`, height: "100%", background: "#1f9e86" }} /></div>
+            <span style={{ fontSize: 15, color: "#5b6b80" }}>60 to Platinum</span>
+          </div>
+          {[["Linen shirt", "+24 points"], ["Canvas tote", "+10 points"]].map(([n, pts], i) => (
+            <div key={n} style={{ display: "flex", justifyContent: "space-between", padding: "11px 0", marginTop: i ? 0 : 16, borderTop: "1px solid #d5dde7",
+              fontSize: 18, opacity: c.e(26.1 + i * 0.25, 0.5) }}><span>{n}</span><b style={{ color: "#1f7a52" }}>{pts}</b></div>))}
         </div>
-      </Card>
-    </Camera>
-    <Illustrative />
-  </Stage>);
+      </Browser>
+      <Tag text="illustration" clock={c} at={20.0} />
+    </Stage>
+  );
 }
 
-// ── 4. your infrastructure: orchestration hosted, execution on your server ────────────────────────────────────────
+// ── 4. your server, your data, your secrets ───────────────────────────────────────────────────────────────────────────
 export function Server() {
   const c = useClock("server");
-  const pulse = (at: number) => c.k(at, at + 0.8);
-  const box = (t: string, col: string, p: number) => (
-    <div style={{ padding: "10px 14px", borderRadius: 10, background: "rgba(9,20,37,.75)", border: `1px solid ${col}55`, fontSize: 16,
-      opacity: p, transform: `translateY(${(1 - p) * 10}px)`, display: "flex", alignItems: "center", gap: 10 }}>
-      {col === C.beacon ? <span style={{ width: 9, height: 9, borderRadius: 2, background: C.beacon }} /> : <Sonar size={8} color={col} period={50} />}{t}</div>);
-  return (<Stage glow={C.sky} light={0.3}>
-    <Kicker text="your infrastructure" clock={c} at={28.8} />
-    <Camera name="server" keys={[{ at: 28.5, rx: 30, ry: -12, z: -60 }, { at: 33, rx: 24, ry: -2, z: 0 }, { at: 37.5, rx: 18, ry: 8, z: 30 }]}>
-      <Card z={0} edge={`${C.beacon}66`} style={{ left: 300, top: 90, width: 680, padding: "16px 22px", opacity: c.p(29.0) }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 12 }}><Mark size={26} />
-          <span style={{ fontFamily: F.display, fontWeight: 600, fontSize: 20 }}>Shiplet control plane</span>
-          <span style={{ ...mono(13), marginLeft: "auto" }}>hosted · orchestration</span></div>
-        <div style={{ display: "flex", gap: 10, marginTop: 14, flexWrap: "wrap" }}>
-          {["deploy queue", "teams and roles", "activity log", "sealed secrets"].map((t, i) => <Pill key={t} color={C.mist} style={{ opacity: c.p(29.4 + i * 0.15) }}>{t}</Pill>)}
+  const apps = box("servers", "appsData");
+  const Xs = 780, Ws = 412, lineX = Xs + Ws / 2;                  // the diagram, right of the screen
+  const sp = 150, sv = 424;                                       // tops of the Shiplet and server boxes
+  const secretIn = c.e(31.9, 0.5), travel = c.k(32.3, 33.1), unlock = c.e(33.1, 0.5);
+  const calls = c.e(34.2, 0.6), ports = c.e(35.95, 0.6);
+  return (
+    <Stage glow={C.sky} light={0.4}>
+      <Headline text="Your server. Your data. Your secrets." at={28.95} clock={c} size={44} style={{ position: "absolute", left: 88, top: 62 }} />
+      <Screen clock={c} frame={{ x: 88, y: 150, w: 650, h: 472 }} at={28.6} pages={[{
+        shot: "servers", url: "shiplet.yramz.site/admin/servers", from: 28.4,
+        cams: [{ at: 28.4, x: 640, y: 427, z: 1.25 }, { at: 29.9, x: 640, y: 427, z: 1.25 }, { at: 31.0, x: 480, y: 470, z: 1.95 }],
+        marks: [{ box: apps, at: 30.7, until: 37.0, label: "your apps and data, on vps-1", pad: 6 }],
+      }]} />
+      {/* Shiplet coordinates; the server runs everything */}
+      <Node x={Xs} y={sp} w={Ws} h={96} vis={c.e(29.3, 0.7)} lit={0.25 + 0.75 * calls}>
+        <div style={{ padding: "18px 22px", display: "flex", alignItems: "center", gap: 14 }}>
+          <Mark size={34} />
+          <div><div style={{ fontFamily: F.display, fontWeight: 600, fontSize: 24 }}>Shiplet</div>
+            <div style={{ fontSize: 17, color: C.mist }}>coordinates deploys and access</div></div>
         </div>
-      </Card>
-      <Card z={-40} edge={`${C.sea}66`} style={{ left: 200, top: 360, width: 880, padding: "18px 24px", opacity: c.p(29.6) }}>
-        <div style={{ display: "flex", alignItems: "center" }}>
-          <span style={{ fontFamily: F.display, fontWeight: 600, fontSize: 20 }}>Your server · vps-1</span>
-          <span style={{ ...mono(13), marginLeft: "auto" }}>execution · your code and data</span></div>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 10, marginTop: 14 }}>
-          {box("hello-infra · prod", C.sea, c.p(29.9))}{box("pr-41", C.sky, c.p(30.05))}{box("pr-42", C.sky, c.p(30.2))}
-          {box("Postgres", C.sea, c.p(30.35))}{box("Shiplet agent", C.beacon, c.p(30.5))}
+      </Node>
+      <Wire x1={lineX} y1={sv - 4} x2={lineX} y2={sp + 100} draw={c.e(31.5, 0.6)} lit={calls} arrow={calls > 0.5} width={3} />
+      <Packet x1={lineX} y1={sv - 6} x2={lineX} y2={sp + 104} t={c.k(34.5, 35.2, 0, 1, Easing.inOut(Easing.quad))} />
+      <Packet x1={lineX} y1={sv - 6} x2={lineX} y2={sp + 104} t={c.k(35.3, 36.0, 0, 1, Easing.inOut(Easing.quad))} />
+      <div style={{ position: "absolute", left: lineX + 16, top: 300, ...mono(18, C.beacon), opacity: calls, transform: `translateY(${(1 - calls) * 8}px)` }}>
+        the agent calls out</div>
+      <Node x={Xs} y={sv} w={Ws} h={198} vis={c.e(29.5, 0.7)} lit={0.7} color={C.sea}>
+        <div style={{ padding: "18px 22px 0", display: "flex", alignItems: "center", gap: 12 }}>
+          <ServerIcon color={C.sea} /><span style={{ fontFamily: F.display, fontWeight: 600, fontSize: 24 }}>vps-1</span>
+          <span style={{ fontSize: 17, color: C.mist }}>your server</span>
         </div>
-      </Card>
-      {/* the agent's outbound connection, up to the control plane; instructions come back down it */}
-      <div style={{ position: "absolute", left: 952, top: 196, width: 3, height: 164, background: `linear-gradient(${C.beacon}, ${C.beacon}33)`,
-        opacity: c.k(30.6, 31.0), boxShadow: `0 0 14px ${C.beacon}` }} />
-      <Packet x1={953} y1={360} x2={953} y2={200} t={pulse(31.2)} />
-      <Packet x1={953} y1={200} x2={953} y2={360} t={pulse(32.8)} color={C.sea} />
-      <div style={{ position: "absolute", left: 975, top: 262, ...mono(15, C.beacon), opacity: c.p(31.4) }}>agent calls out ↑</div>
-      <div style={{ position: "absolute", left: 975, top: 288, ...mono(15, C.sea), opacity: c.p(33.0) }}>“deploy pr-42” ↓</div>
-      <div style={{ position: "absolute", left: 120, top: 262, display: "flex", alignItems: "center", gap: 10, opacity: c.p(34.0) }}>
-        <Pill color={C.flare}>no inbound ports opened</Pill></div>
-    </Camera>
-    <Illustrative />
-  </Stage>);
+        <div style={{ display: "flex", gap: 10, padding: "14px 22px 0" }}>
+          {["apps", "databases", "agent"].map((t, i) => <Pill key={t} color={C.sea} style={{ opacity: c.e(29.8 + i * 0.15, 0.5) }}>{t}</Pill>)}
+        </div>
+        <div style={{ margin: "16px 22px 0", height: 50, borderRadius: 11, border: `1.5px dashed ${rgba(C.sea, 0.4 * (1 - unlock))}`, display: "flex", alignItems: "center",
+          padding: "0 14px", fontSize: 16, color: C.fog, opacity: c.e(31.6, 0.5) * (1 - unlock) }}>secrets open only here</div>
+      </Node>
+      {/* a secret, sealed until it reaches the one server that can open it */}
+      <div style={{ position: "absolute", left: lineX - 165, width: 330, top: 0, transform: `translateY(${sp + 112 + travel * (sv - sp)}px)`, height: 50, borderRadius: 11,
+        display: "flex", alignItems: "center", gap: 12, padding: "0 16px", ...panel, border: `1.5px solid ${mix(unlock, C.beacon, C.sea)}`,
+        boxShadow: `0 16px 40px -16px rgba(0,0,0,.9), 0 0 24px ${rgba(mix(unlock, C.beacon, C.sea), 0.3)}`, opacity: secretIn }}>
+        <LockGlyph size={18} color={mix(unlock, C.beacon, C.sea)} open={unlock} />
+        <span style={mono(18, C.foam)}>STRIPE_KEY</span>
+        <span style={{ marginLeft: "auto", position: "relative", fontSize: 16, width: 126, height: 20 }}>
+          <span style={{ position: "absolute", right: 0, color: C.beacon, opacity: 1 - unlock }}>sealed</span>
+          <span style={{ position: "absolute", right: 0, color: C.sea, opacity: unlock, whiteSpace: "nowrap" }}>opened on vps-1</span>
+        </span>
+      </div>
+      <div style={{ position: "absolute", left: Xs + 18, top: sv - 18, opacity: ports, transform: `translateY(${(1 - ports) * 8}px)` }}>
+        <Pill color={C.sea} solid>no inbound ports</Pill></div>
+      <Tag text="real dashboard · sample data" clock={c} at={28.8} />
+    </Stage>
+  );
 }
 
-// ── 5. isolated previews, and their lifecycle ─────────────────────────────────────────────────────────────────────
+// ── 5. one app and one database per pull request; break a preview, production never notices ─────────────────────────
 export function Isolated() {
   const c = useClock("isolated");
-  const close = c.k(43.8, 44.8);
-  const Db = ({ color }: { color: string }) => (
-    <div style={{ position: "relative", width: 34, height: 40 }}>
-      <div style={{ position: "absolute", left: 0, right: 0, top: 6, bottom: 0, background: `${color}22`, border: `1.5px solid ${color}`, borderTop: "none", borderRadius: "0 0 17px 17px / 0 0 7px 7px" }} />
-      <div style={{ position: "absolute", left: 0, right: 0, top: 0, height: 12, borderRadius: "50%", background: `${color}44`, border: `1.5px solid ${color}` }} />
-    </div>);
-  const lanes = [["pr-41", 38.6], ["pr-42", 39.4], ["pr-43", 40.2]] as const;
-  return (<Stage glow={C.sea} light={0.28}>
-    <Kicker text="one per pull request" clock={c} at={37.8} />
-    <Camera name="isolated" keys={[{ at: 37.5, rx: 18, ry: 10, z: -40 }, { at: 46.5, rx: 10, ry: -6, z: 30 }]}>
-      <Card z={40} edge={`${C.sea}88`} style={{ left: 150, top: 110, width: 980, padding: "16px 24px", opacity: c.p(37.9) }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
-          <Sonar size={11} /><span style={{ fontFamily: F.display, fontWeight: 600, fontSize: 22, width: 120 }}>prod</span>
-          <span style={{ ...mono(17, C.sea), flex: 1 }}>hello-infra.apps.yramz.site</span><Db color={C.sea} /><Pill color={C.sea}>production</Pill></div>
-      </Card>
-      <div style={{ position: "absolute", left: 150, top: 212, width: 980, borderTop: `1px dashed ${C.rope}`, opacity: c.p(41.2) }} />
-      <div style={{ position: "absolute", left: 470, top: 199, opacity: c.p(41.4), padding: "0 12px", background: C.abyss }}><Pill color={C.beacon}>previews never touch production</Pill></div>
-      {lanes.map(([env, at], i) => {
-        const p = c.p(at), gone = i === 0 ? close : 0;
-        return (<Card key={env} z={0} style={{ left: 150, top: 250 + i * 96, width: 980, padding: "14px 24px",
-          opacity: p * (1 - gone), transform: `translateY(${(1 - p) * 20}px) scaleY(${1 - gone * 0.4})` }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
-            <Sonar size={10} color={C.sky} period={46 + i * 8} />
-            <span style={{ fontFamily: F.display, fontWeight: 600, fontSize: 20, width: 120 }}>{env}</span>
-            <span style={{ ...mono(16, C.foam), flex: 1 }}>hello-infra-{env}.apps.yramz.site</span><Db color={C.sky} /><Pill color={C.sky}>own database</Pill></div>
-        </Card>);
-      })}
-      <div style={{ position: "absolute", left: 300, top: 266, opacity: c.p(44.1) * (1 - c.k(45.8, 46.4) * 0.3), zIndex: 3 }}>
-        <Pill color={C.mist}>pull request #41 closed · app, database and its variables removed</Pill></div>
-    </Camera>
-    <Illustrative />
-  </Stage>);
+  const swap = 42.5;                                              // the screens give way to the demonstration
+  const apps = union(box("env", "pr2"), box("env", "pr5"));
+  const dbs = union(box("dbs-envs", "dbPr2"), box("dbs-envs", "dbPr5"));
+  const demo = c.e(swap + 0.1, 0.7);
+  const typed = Math.floor(c.k(42.7, 43.15, 0, 19, Easing.linear));
+  const broken = c.e(43.2, 0.5), reset = c.e(45.85, 0.7), safe = c.e(44.45, 0.6);
+  return (
+    <Stage glow={C.sea} light={0.38}>
+      <Headline text="Its own app. Its own database." at={39.15} clock={c} size={44} out={swap - 0.1} style={{ position: "absolute", left: 88, top: 58 }} />
+      <Screen clock={c} frame={{ x: 140, y: 136, w: 1000, h: 510 }} at={38.7} until={swap} pages={[
+        { shot: "env", url: URL_PROJECT, from: 38.6,
+          cams: [{ at: 38.6, x: 640, y: 500, z: 1.08 }, { at: 39.6, x: 630, y: 512, z: 1.12 }, { at: 40.4, x: 612, y: 572, z: 1.36 }],
+          marks: [{ box: apps, at: 39.7, until: 41.0, label: "a running app for each pull request" }] },
+        { shot: "dbs-envs", url: URL_PROJECT + "?tab=databases", from: 41.0,
+          cams: [{ at: 41.0, x: 612, y: 812, z: 1.36 }],
+          marks: [{ box: dbs, at: 41.45, until: 42.8, label: "and its own database" }] },
+      ]} />
+      {/* the demonstration */}
+      <div style={{ position: "absolute", left: 0, right: 0, top: 70, opacity: demo }}>
+        <Headline text="Break anything in a preview." at={said("l07", 1)} clock={c} size={54} align="center" />
+        <Headline text="Production stays untouched." at={said("l07", 2)} clock={c} size={54} align="center" color={C.sea} style={{ marginTop: 10 }} />
+      </div>
+      <div style={{ position: "absolute", left: 150, top: 268, width: 450, height: 300, ...panel, padding: "22px 26px", opacity: demo,
+        transform: `translateY(${(1 - demo) * 30}px)`, border: `1.5px solid ${mix(broken * (1 - reset), C.rope, C.flare)}`,
+        boxShadow: `0 36px 80px -34px rgba(0,0,0,.9), 0 0 40px ${rgba(C.flare, 0.28 * broken * (1 - reset))}` }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          <span style={{ fontFamily: F.display, fontWeight: 600, fontSize: 26 }}>preview pr-42</span>
+          <span style={{ marginLeft: "auto", position: "relative", width: 150, height: 32 }}>
+            <Pill color={C.sky} style={{ position: "absolute", right: 0, opacity: 1 - broken }}>running</Pill>
+            <Pill color={C.flare} style={{ position: "absolute", right: 0, opacity: broken * (1 - reset) }}>broken</Pill>
+            <Pill color={C.sea} style={{ position: "absolute", right: 0, opacity: reset }}>fresh again</Pill>
+          </span>
+        </div>
+        <div style={{ marginTop: 20, padding: "12px 16px", borderRadius: 10, background: "#050c18", border: `1px solid ${C.ropeSoft}`, ...mono(21, C.flare), height: 54 }}>
+          <span style={{ color: C.fog }}>&gt; </span>{"DROP TABLE orders;".slice(0, typed)}</div>
+        <div style={{ display: "flex", alignItems: "center", gap: 16, marginTop: 22 }}>
+          <Db size={50} color={mix(broken * (1 - reset), C.sky, C.flare)} fill={1 - broken + reset} />
+          <div style={{ position: "relative", height: 52, flex: 1 }}>
+            <div style={{ position: "absolute", fontSize: 21, opacity: 1 - broken + reset }}>orders <span style={{ ...mono(18, C.mist) }}>12,480 rows</span></div>
+            <div style={{ position: "absolute", fontSize: 21, color: C.flare, opacity: broken * (1 - reset) }}>orders: gone</div>
+            <div style={{ position: "absolute", top: 28, fontSize: 16, color: C.mist }}>pr-42's own database</div>
+          </div>
+          <span style={{ padding: "8px 14px", borderRadius: 9, fontSize: 16, fontWeight: 600, border: `1px solid ${mix(c.e(45.5, 0.4), C.rope, C.beacon)}`,
+            color: mix(c.e(45.5, 0.4), C.mist, C.beacon), background: rgba(C.beacon, 0.12 * c.span(45.5, 46.2, 0.3, 0.4)), opacity: c.e(44.9, 0.5) }}>Reset</span>
+        </div>
+      </div>
+      <div style={{ position: "absolute", left: 639, top: 278, height: 280, borderLeft: `1.5px dashed ${rgba(C.mist, 0.35)}`, opacity: demo }} />
+      <div style={{ position: "absolute", left: 680, top: 268, width: 450, height: 300, ...panel, padding: "22px 26px", opacity: demo,
+        transform: `translateY(${(1 - demo) * 30}px)`, border: `1.5px solid ${mix(safe, C.rope, C.sea)}`,
+        boxShadow: `0 36px 80px -34px rgba(0,0,0,.9), 0 0 40px ${rgba(C.sea, 0.25 * safe)}` }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          <Sonar size={11} /><span style={{ fontFamily: F.display, fontWeight: 600, fontSize: 26 }}>production</span>
+          <span style={{ marginLeft: "auto" }}><Pill color={C.sea} style={{ opacity: safe }}>untouched</Pill></span>
+        </div>
+        <div style={{ ...mono(19, C.sea), marginTop: 26 }}>hello-infra.apps.yramz.site</div>
+        <div style={{ display: "flex", alignItems: "center", gap: 16, marginTop: 30 }}>
+          <Db size={50} color={C.sea} fill={1} />
+          <div>
+            <div style={{ fontSize: 21 }}>orders <span style={mono(18, C.mist)}>12,480 rows</span></div>
+            <div style={{ fontSize: 16, color: C.mist, marginTop: 6 }}>a separate database</div>
+          </div>
+          <span style={{ marginLeft: "auto" }}><Check p={safe} size={36} /></span>
+        </div>
+      </div>
+      <Tag text="real dashboard · sample data" clock={c} at={38.8} out={swap - 0.2} />
+      <Tag text="illustration" clock={c} at={swap + 0.3} />
+    </Stage>
+  );
 }

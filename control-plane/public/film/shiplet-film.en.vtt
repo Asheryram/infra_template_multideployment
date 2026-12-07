@@ -6,80 +6,101 @@ Your coding agent just opened a pull
 request.
 
 2
-00:00:04.500 --> 00:00:06.720
+00:00:04.300 --> 00:00:06.520
 The code looks right. The checks are
 green.
 
 3
-00:00:08.400 --> 00:00:09.960
+00:00:07.500 --> 00:00:09.460
 But does the app actually work?
 
 4
-00:00:13.780 --> 00:00:17.030
-Meet Shiplet. Every pull request becomes a
-running app.
+00:00:09.460 --> 00:00:12.390
+And will that database migration survive
+production?
 
 5
-00:00:19.800 --> 00:00:24.436
-Push a change and GitHub builds it.
-Shiplet sends it to your server, and the
+00:00:13.600 --> 00:00:17.060
+Meet Shiplet. Every pull request becomes a
+running app,
 
 6
-00:00:24.436 --> 00:00:26.600
-preview link appears on the pull request.
+00:00:17.060 --> 00:00:18.920
+so you know it works before it ships.
 
 7
-00:00:29.300 --> 00:00:34.444
-Your apps and databases run on your own
-server. The agent there only calls out, so
+00:00:20.100 --> 00:00:24.360
+Push a change, and GitHub builds it.
+Shiplet runs it on your server,
 
 8
-00:00:34.444 --> 00:00:35.730
-you open no ports.
+00:00:24.360 --> 00:00:26.710
+and the link lands right on the pull
+request.
 
 9
-00:00:38.300 --> 00:00:43.183
-Each pull request gets its own app and its
-own database, apart from production. Close
+00:00:28.900 --> 00:00:34.220
+Your apps and data run on your own server.
+Only your server can read your secrets,
 
 10
-00:00:43.183 --> 00:00:44.810
-it, and it's cleaned up.
+00:00:34.220 --> 00:00:37.570
+and the agent only calls out, so there are
+no ports to open.
 
 11
-00:00:47.300 --> 00:00:51.715
-Previews start from data you choose,
-cleaned by your own rules. Secrets are
+00:00:39.100 --> 00:00:42.900
+Every pull request gets its own app and
+its own database.
 
 12
-00:00:51.715 --> 00:00:55.450
-encrypted in your browser, and only your
-server can read them.
+00:00:42.900 --> 00:00:46.080
+Break anything in a preview. Production
+stays untouched.
 
 13
-00:00:58.450 --> 00:01:03.802
-Your team signs in to open previews. Share
-a link that expires, or give a coding
+00:00:47.500 --> 00:00:52.360
+Previews start from data shaped like
+production, cleaned by your own rules.
 
 14
-00:01:03.802 --> 00:01:05.140
-agent its own token.
+00:00:52.360 --> 00:00:55.620
+So every migration is tested on
+real-looking data,
 
 15
-00:01:07.900 --> 00:01:12.135
-When something breaks, the agent reads
-why, pushes a fix, and the preview
+00:00:55.620 --> 00:00:57.060
+before it reaches production.
 
 16
-00:01:12.135 --> 00:01:14.090
-updates. You decide when it ships.
+00:00:59.100 --> 00:01:03.620
+Your team signs in to open previews. Share
+a link that expires,
 
 17
-00:01:16.300 --> 00:01:20.430
-Merge, and production deploys from main.
-The preview cleans itself up.
+00:01:03.620 --> 00:01:05.790
+or give a coding agent its own token.
 
 18
-00:01:23.000 --> 00:01:26.560
+00:01:07.100 --> 00:01:10.358
+When something breaks, the agent reads
+why, pushes a fix,
+
+19
+00:01:10.358 --> 00:01:13.290
+and the preview updates. You decide when
+it ships.
+
+20
+00:01:14.700 --> 00:01:19.280
+Merge with confidence. You've already seen
+it run. And the preview cleans itself up.
+
+21
+00:01:20.800 --> 00:01:22.330
+Take the fear out of shipping.
+
+22
+00:01:23.200 --> 00:01:26.760
 Code. Preview. Review. Ship. Shiplet.
 

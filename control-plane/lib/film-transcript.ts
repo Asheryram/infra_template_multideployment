@@ -1,4 +1,4 @@
-// Generated from the film's timeline (video/src/film/timeline.json): the transcript shown under the film.
+// Generated from the film's timeline (video/src/film/timeline.json) by video/captions.py: the transcript shown under the film.
 export const FILM_TRANSCRIPT: { title: string; at: number; lines: string[] }[] = [
   {
     "title": "The problem",
@@ -6,69 +6,70 @@ export const FILM_TRANSCRIPT: { title: string; at: number; lines: string[] }[] =
     "lines": [
       "Your coding agent just opened a pull request.",
       "The code looks right. The checks are green.",
-      "But does the app actually work?"
+      "But does the app actually work? And will that database migration survive production?"
     ]
   },
   {
     "title": "Shiplet",
-    "at": 12.0,
+    "at": 13.1,
     "lines": [
-      "Meet Shiplet. Every pull request becomes a running app."
+      "Meet Shiplet. Every pull request becomes a running app, so you know it works before it ships."
     ]
   },
   {
-    "title": "From pull request to running app",
-    "at": 18.5,
+    "title": "From push to a live link",
+    "at": 19.6,
     "lines": [
-      "Push a change and GitHub builds it. Shiplet sends it to your server, and the preview link appears on the pull request."
+      "Push a change, and GitHub builds it. Shiplet runs it on your server, and the link lands right on the pull request."
     ]
   },
   {
-    "title": "Your infrastructure",
-    "at": 28.5,
+    "title": "Your server, your data",
+    "at": 28.4,
     "lines": [
-      "Your apps and databases run on your own server. The agent there only calls out, so you open no ports."
+      "Your apps and data run on your own server. Only your server can read your secrets, and the agent only calls out, so there are no ports to open."
     ]
   },
   {
-    "title": "One environment per pull request",
-    "at": 37.5,
+    "title": "One app and one database per pull request",
+    "at": 38.6,
     "lines": [
-      "Each pull request gets its own app and its own database, apart from production. Close it, and it's cleaned up."
+      "Every pull request gets its own app and its own database. Break anything in a preview. Production stays untouched."
     ]
   },
   {
-    "title": "Data and secrets",
-    "at": 46.5,
+    "title": "Migrations rehearsed on real-looking data",
+    "at": 47.0,
     "lines": [
-      "Previews start from data you choose, cleaned by your own rules. Secrets are encrypted in your browser, and only your server can read them."
+      "Previews start from data shaped like production, cleaned by your own rules. So every migration is tested on real-looking data, before it reaches production."
     ]
   },
   {
-    "title": "Teams and access",
-    "at": 57.5,
+    "title": "Sharing without passwords",
+    "at": 58.6,
     "lines": [
       "Your team signs in to open previews. Share a link that expires, or give a coding agent its own token."
     ]
   },
   {
-    "title": "Built for coding agents",
-    "at": 65.5,
+    "title": "Caught in a preview",
+    "at": 66.4,
     "lines": [
       "When something breaks, the agent reads why, pushes a fix, and the preview updates. You decide when it ships."
     ]
   },
   {
-    "title": "Merge and ship",
-    "at": 74.5,
+    "title": "Merge with confidence",
+    "at": 74.2,
     "lines": [
-      "Merge, and production deploys from main. The preview cleans itself up."
+      "Merge with confidence. You've already seen it run. And the preview cleans itself up."
     ]
   },
   {
     "title": "Close",
-    "at": 81.0,
+    "at": 80.2,
     "lines": [
+      "Take the fear out of shipping.",
       "Code. Preview. Review. Ship. Shiplet."
     ]
   }

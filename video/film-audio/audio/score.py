@@ -1,12 +1,13 @@
 """Original score and sound effects for the Shiplet film, synthesised here (no samples, no licences needed).
 Writes audio/music.wav and audio/sfx.wav (48 kHz, stereo) from timeline.json.
 
-Score, in B minor / D major at 100 BPM:
-  0-12   tension   low drone, a slow heartbeat, a faint dissonance above it
-  12-18  discovery a riser into the logo, then an open D major pad with a shimmer
-  18-74  momentum  soft kick, hats, bass and a plucked arpeggio over Bm-G-D-A; warmer from 46 s (confidence)
-  74-83  build     rising pad and a gentle roll
-  83-89  resolve   the beat drops out under "Code. Preview. Review. Ship.", one wide chord on "Shiplet"
+Score, in B minor / D major at 100 BPM, its sections placed from the timeline (scene starts, lines and cues):
+  start - reveal          tension   low drone, a slow heartbeat, a faint dissonance above it
+  reveal - pipeline       discovery a riser into the logo, then an open D major pad with a shimmer
+  pipeline - "Code."      momentum  soft kick, hats, bass and a plucked arpeggio over Bm-G-D-A; warmer from the data scene
+                                    (confidence), a rising pad and a gentle roll from the ship scene (build)
+  "Code." - end           resolve   the beat drops out under "Code. Preview. Review. Ship.", one wide chord on "Shiplet",
+                                    then a quiet pad under the end card
 """
 import json
 import numpy as np
@@ -16,6 +17,12 @@ SR = 48000
 T = json.load(open("timeline.json"))
 N = int(T["duration"] * SR)
 rng = np.random.default_rng(7)
+SC = {s["name"]: s["start"] for s in T["scenes"]}
+LN = {l["id"]: l for l in T["lines"]}
+IMPACTS = [t for t, kind in T["cues"] if kind == "impact"]
+REVEAL, LOGO, MOMENTUM = SC["reveal"], IMPACTS[0], SC["pipeline"]
+WARM, BUILD = SC["data"], SC["ship"]
+RESOLVE, CHORD, END = LN["l13"]["start"], IMPACTS[-1], T["duration"]
 
 
 def hz(note):  # MIDI → Hz
@@ -90,33 +97,33 @@ def reverb(st, wet=0.22):
 music = np.zeros((N, 2))
 beat = 60 / 100
 
-# ── 0-12 tension ──
-add(music, 0, lp(osc(hz(35), 12.5, "saw", -0.003) + osc(hz(42), 12.5, "saw", 0.003), 260) * env(int(12.5 * SR), 3, 1.5) * 0.07)
-add(music, 0, osc(hz(72), 12, "sine") * env(int(12 * SR), 6, 2) * 0.012, pan=0.4)          # a faint C over B: unease
-for k in range(9):                                                                         # heartbeat
+# ── tension ──
+add(music, 0, lp(osc(hz(35), REVEAL + 0.5, "saw", -0.003) + osc(hz(42), REVEAL + 0.5, "saw", 0.003), 260) * env(int((REVEAL + 0.5) * SR), 3, 1.5) * 0.07)
+add(music, 0, osc(hz(72), REVEAL, "sine") * env(int(REVEAL * SR), 6, 2) * 0.012, pan=0.4)  # a faint C over B: unease
+for k in range(int((LOGO - 2.2) / 1.25)):                                                  # heartbeat
     for off, g in ((0, 0.5), (0.22, 0.32)):
         n = int(0.25 * SR); t = np.arange(n) / SR
         add(music, 0.6 + k * 1.25 + off, np.sin(2 * np.pi * (60 - 25 * t) * t) * np.exp(-t * 18) * g * 0.3)
 
-# ── 12-18.5 discovery ──
-n = int(1.4 * SR); t = np.arange(n) / SR                                                    # riser
+# ── discovery ──
+n = int(1.4 * SR); t = np.arange(n) / SR                                                    # riser into the logo
 riser = bp(rng.standard_normal(n), 300, 6000) * (t / 1.4) ** 2 * 0.25
-add(music, 12.0, riser)
-add(music, 13.4, pad([50, 57, 62, 66], 5.6, 1400, 0.16))                                    # D major opens
-for k in range(18):
+add(music, LOGO - 1.4, riser)
+add(music, LOGO, pad([50, 57, 62, 66], MOMENTUM - LOGO + 0.6, 1400, 0.16))                  # D major opens
+for k in range(int((MOMENTUM - LOGO - 0.4) / (beat / 2))):
     note = [74, 81, 78, 81][k % 4]
-    add(music, 13.8 + k * beat / 2, osc(hz(note), 0.5, "tri") * np.exp(-np.arange(int(0.5 * SR)) / SR * 7) * 0.035, pan=(-0.3, 0.3)[k % 2])
+    add(music, LOGO + 0.4 + k * beat / 2, osc(hz(note), 0.5, "tri") * np.exp(-np.arange(int(0.5 * SR)) / SR * 7) * 0.035, pan=(-0.3, 0.3)[k % 2])
 
-# ── 18.5-83 momentum → confidence → build ──
+# ── momentum → confidence → build ──
 prog = [(47, [59, 62, 66]), (43, [55, 59, 62]), (50, [57, 62, 66]), (45, [57, 61, 64])]     # Bm G D A
-start, stop = 18.5, 83.0
+start, stop = MOMENTUM, RESOLVE
 bar = 4 * beat
 nbars = int((stop - start) / bar) + 1
 for b in range(nbars):
     t0 = start + b * bar
     if t0 >= stop: break
     root, chord = prog[b % 4]
-    warm = 1.0 + (0.6 if 46.5 <= t0 < 74.5 else 0) + (0.9 if t0 >= 74.5 else 0)
+    warm = 1.0 + (0.6 if WARM <= t0 < BUILD else 0) + (0.9 if t0 >= BUILD else 0)
     add(music, t0, pad([n + 12 for n in chord], min(bar + 0.6, stop - t0 + 0.6), 1100 + 300 * warm, 0.075 * warm))
     for q in range(4):                                                                      # soft kick on 1 and 3
         tb = t0 + q * beat
@@ -132,17 +139,18 @@ for b in range(nbars):
             m = int(0.35 * SR)
             add(music, tb + e8 * beat / 2, lp(osc(hz(note), 0.35, "saw"), 2400) * np.exp(-np.arange(m) / SR * 9) * 0.03,
                 pan=(-0.35, 0.35)[e8])
-    if t0 >= 77.0:                                                                          # the build: a gentle roll
+    if t0 >= BUILD + 2.8:                                                                   # the build: a gentle roll
         for k in range(8):
             h = int(0.06 * SR)
             add(music, t0 + k * beat / 2, bp(rng.standard_normal(h), 1500, 6000) * np.exp(-np.arange(h) / SR * 40) * (0.02 + 0.006 * k))
 
-# ── 83-89 resolve ──
-add(music, 83.0, pad([50, 57, 62], 3.0, 900, 0.10))
+# ── resolve ──
+add(music, RESOLVE, pad([50, 57, 62], CHORD - RESOLVE + 0.2, 900, 0.10))
 big = [38, 50, 57, 62, 66, 69, 74]
-add(music, 85.8, pad(big, 3.4, 2600, 0.30))
+add(music, CHORD, pad(big, 3.4, 2600, 0.30))
 m = int(3.2 * SR); tt = np.arange(m) / SR
-add(music, 85.8, np.sin(2 * np.pi * hz(26) * tt) * np.exp(-tt * 1.6) * 0.25)                 # sub under the chord
+add(music, CHORD, np.sin(2 * np.pi * hz(26) * tt) * np.exp(-tt * 1.6) * 0.25)                # sub under the chord
+add(music, CHORD + 2.4, pad([50, 57, 62, 66, 69], END - CHORD - 2.4, 1600, 0.10))           # under the end card
 music = reverb(music, 0.25)
 fade = int(1.2 * SR); music[-fade:] *= np.linspace(1, 0, fade)[:, None]
 

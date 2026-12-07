@@ -17,38 +17,38 @@
     {
       "id": "l03",
       "scene": "problem",
-      "text": "But does the app actually work?",
-      "say": "But does the app actually work?"
+      "text": "But does the app actually work? And will that database migration survive production?",
+      "say": "But does the app actually work? And will that database migration survive production?"
     },
     {
       "id": "l04",
       "scene": "reveal",
-      "text": "Meet Shiplet. Every pull request becomes a running app.",
-      "say": "Meet Shiplet. Every pull request becomes a running app."
+      "text": "Meet Shiplet. Every pull request becomes a running app, so you know it works before it ships.",
+      "say": "Meet Shiplet. Every pull request becomes a running app, so you know it works before it ships."
     },
     {
       "id": "l05",
       "scene": "pipeline",
-      "text": "Push a change and GitHub builds it. Shiplet sends it to your server, and the preview link appears on the pull request.",
-      "say": "Push a change, and GitHub builds it. Shiplet sends it to your server, and the preview link appears on the pull request."
+      "text": "Push a change, and GitHub builds it. Shiplet runs it on your server, and the link lands right on the pull request.",
+      "say": "Push a change, and GitHub builds it. Shiplet runs it on your server, and the link lands right on the pull request."
     },
     {
       "id": "l06",
       "scene": "server",
-      "text": "Your apps and databases run on your own server. The agent there only calls out, so you open no ports.",
-      "say": "Your apps and databases run on your own server. The agent there only calls out, so you open no ports."
+      "text": "Your apps and data run on your own server. Only your server can read your secrets, and the agent only calls out, so there are no ports to open.",
+      "say": "Your apps and data run on your own server. Only your server can read your secrets, and the agent only calls out, so there are no ports to open."
     },
     {
       "id": "l07",
       "scene": "isolated",
-      "text": "Each pull request gets its own app and its own database, apart from production. Close it, and it's cleaned up.",
-      "say": "Each pull request gets its own app, and its own database, apart from production. Close it, and it's cleaned up."
+      "text": "Every pull request gets its own app and its own database. Break anything in a preview. Production stays untouched.",
+      "say": "Every pull request gets its own app and its own database. Break anything in a preview. Production stays untouched."
     },
     {
       "id": "l08",
       "scene": "data",
-      "text": "Previews start from data you choose, cleaned by your own rules. Secrets are encrypted in your browser, and only your server can read them.",
-      "say": "Previews start from data you choose, cleaned by your own rules. Secrets are encrypted in your browser, and only your server can read them."
+      "text": "Previews start from data shaped like production, cleaned by your own rules. So every migration is tested on real-looking data, before it reaches production.",
+      "say": "Previews start from data shaped like production, cleaned by your own rules. So every migration is tested on real-looking data, before it reaches production."
     },
     {
       "id": "l09",
@@ -65,11 +65,17 @@
     {
       "id": "l11",
       "scene": "ship",
-      "text": "Merge, and production deploys from main. The preview cleans itself up.",
-      "say": "Merge, and production deploys from main. The preview cleans itself up."
+      "text": "Merge with confidence. You've already seen it run. And the preview cleans itself up.",
+      "say": "Merge with confidence. You've already seen it run. And the preview cleans itself up."
     },
     {
       "id": "l12",
+      "scene": "close",
+      "text": "Take the fear out of shipping.",
+      "say": "Take the fear out of shipping."
+    },
+    {
+      "id": "l13",
       "scene": "close",
       "text": "Code. Preview. Review. Ship. Shiplet.",
       "say": "Code. Preview. Review. Ship. Shiplet.",
