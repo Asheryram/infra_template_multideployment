@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { currentUser } from "@/auth";
 import { audit, q } from "@/lib/db";
 import { CAN, Denied, addMemberByLogin, atLeast, createInvite, orgFor, removeMember, setRole, type Role } from "@/lib/orgs";
-import { deleteVar, liveEnvs, projectIn, setPlain, setSecret } from "@/lib/vars";
+import { deleteVar, liveEnvs, projectIn, setPlain, setRegistry, setSecret } from "@/lib/vars";
 import { createAgentToken, createGroup, createGuestLink, deleteGroup, revokeAgentToken, revokeGuestLink, setGroupMember,
   setPreviewMembers } from "@/lib/access";
 import { dbAction, rebuildPreviewData, setAutoCreate, setPreviewData, type PreviewSource } from "@/lib/databases";
@@ -360,5 +360,19 @@ export async function tokenAction(_: Result, f: FormData): Promise<Result> {
     const token = await createAgentToken(o, p, u.id, u.login, field(f, "name"), chosenEnvs(f), Number(field(f, "days")));
     revalidatePath(`/o/${o.slug}/projects/${p.id}`);
     return { ok: true, token };
+  });
+}
+
+/** Save or remove the private registry login (the token arrives sealed by the browser to the server's key). */
+export async function saveRegistry(_: Result, f: FormData): Promise<Result> {
+  const u = await me();
+  return guarded(async () => {
+    const { o, p } = await projectFor(u, f);
+    const remove = field(f, "op") === "remove";
+    await setRegistry(o, p, u.login, remove ? { host: "", user: "", sealed: "", keyId: "" }
+      : { host: field(f, "host"), user: field(f, "user"), sealed: field(f, "sealed"), keyId: field(f, "key_id") });
+    revalidatePath(`/o/${o.slug}/projects/${p.id}`);
+    return { ok: true, message: remove ? "Removed. The server forgets the login within a few seconds."
+      : "Saved. It reaches the server in a few seconds and is used from the next deploy." };
   });
 }

@@ -22,13 +22,14 @@ export const scopeClass = (scope: string) => { const c = scope.split(".")[0]; re
 /** The role needed to change variables in a scope. */
 export const roleForScope = (scope: string): Role => (["prod", "common"].includes(scopeClass(scope)) ? "admin" : "maintainer");
 
-export type Project = { id: string; app: string; repo: string; prod_branch: string; staging_branch: string; develop_branch: string; previews: boolean; server_id: string; server: string;
+export type Project = { id: string; app: string; repo: string; prod_branch: string; staging_branch: string; develop_branch: string; previews: boolean;
+  registry_host: string | null; registry_user: string | null; server_id: string; server: string;
   enc_pubkey: string | null; enc_key_id: string | null; vars_version: number; vars_applied: number; auto_create: string; preview_access: string; preview_members: string };
 
 export async function projectIn(org: Org, projectId: string): Promise<Project> {
   if (!/^[0-9a-f-]{36}$/.test(projectId)) throw new Denied(404, "no such project");
   const [p] = await q<Project>(
-    `SELECT p.id, p.app, p.repo, p.prod_branch, p.staging_branch, p.develop_branch, p.previews, p.server_id, s.name AS server, s.enc_pubkey, s.enc_key_id, p.vars_version, p.vars_applied, p.auto_create, p.preview_access, p.preview_members
+    `SELECT p.id, p.app, p.repo, p.prod_branch, p.staging_branch, p.develop_branch, p.previews, p.registry_host, p.registry_user, p.server_id, s.name AS server, s.enc_pubkey, s.enc_key_id, p.vars_version, p.vars_applied, p.auto_create, p.preview_access, p.preview_members
        FROM projects p JOIN servers s ON s.id = p.server_id WHERE p.id = $1 AND p.org_id = $2`, [projectId, org.id]);
   if (!p) throw new Denied(404, "no such project");
   return p;
@@ -121,10 +122,14 @@ export async function deleteVar(org: Org, p: Project, login: string, scope: stri
 
 /** What a sync-vars job delivers: every variable of the project, secrets still sealed. */
 export async function varsPayload(projectId: string) {
-  const [p] = await q<{ vars_version: number }>("SELECT vars_version FROM projects WHERE id = $1", [projectId]);
+  const [p] = await q<{ vars_version: number; registry_host: string | null; registry_user: string | null; registry_sealed: string | null; registry_key_id: string | null }>(
+    "SELECT vars_version, registry_host, registry_user, registry_sealed, registry_key_id FROM projects WHERE id = $1", [projectId]);
   const vars = await q<{ scope: string; name: string; secret: boolean; value: string | null; sealed: string | null; key_id: string | null }>(
     "SELECT scope, name, secret, value, sealed, key_id FROM project_vars WHERE project_id = $1 ORDER BY scope, name", [projectId]);
-  return { version: p?.vars_version ?? 0, vars };
+  // registry: null tells the server to forget any login it had for this project
+  const registry = p?.registry_host && p.registry_sealed
+    ? { host: p.registry_host, user: p.registry_user, sealed: p.registry_sealed, key_id: p.registry_key_id } : null;
+  return { version: p?.vars_version ?? 0, vars, registry };
 }
 
 /** A server's RSA public key (PEM, SPKI): at least 3072 bits. Returns its id. */
@@ -160,4 +165,30 @@ export async function dropPreviewVars(projectId: string, env: string) {
       [projectId, `${env}: ${n} variable(s) removed with the preview`]);
   }, "control-plane");
   return n;
+}
+
+// ── private registry login ─────────────────────────────────────────────────────────────────────────────────────────
+export const REGISTRY_HOST = /^[a-z0-9.-]+(:[0-9]{1,5})?$/;
+export const REGISTRY_USER = /^[A-Za-z0-9._@+-]{1,128}$/;
+
+/** Save (or with host '' remove) the login the server uses to pull this project's images. The token arrives sealed. */
+export async function setRegistry(org: Org, p: Project, login: string, r: { host: string; user: string; sealed: string; keyId: string }) {
+  if (!atLeast(org.role, "admin")) throw new Denied(403, "changing the registry login needs the admin role");
+  if (!r.host) {
+    await write(p.id, async (c) => {
+      await c.query("UPDATE projects SET registry_host = NULL, registry_user = NULL, registry_sealed = NULL, registry_key_id = NULL WHERE id = $1", [p.id]);
+      await c.query("INSERT INTO audit (actor, action, detail, org_id) VALUES ($1, 'registry:remove', $2, $3)", [`user:${login}`, p.app, org.id]);
+    }, `user:${login}`);
+    return;
+  }
+  const host = r.host.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+  if (!REGISTRY_HOST.test(host)) throw new Denied(403, "registry: a host name such as docker.io or registry.gitlab.com");
+  if (!REGISTRY_USER.test(r.user)) throw new Denied(403, "username: letters, digits and . _ @ + -");
+  if (!SEALED.test(r.sealed)) throw new Denied(403, "the token wasn't encrypted correctly: reload and try again");
+  if (!p.enc_key_id || r.keyId !== p.enc_key_id) throw new Denied(403, "the server's key changed: reload and try again");
+  await write(p.id, async (c) => {
+    await c.query("UPDATE projects SET registry_host = $2, registry_user = $3, registry_sealed = $4, registry_key_id = $5 WHERE id = $1",
+      [p.id, host, r.user, r.sealed, r.keyId]);
+    await c.query("INSERT INTO audit (actor, action, detail, org_id) VALUES ($1, 'registry:set', $2, $3)", [`user:${login}`, `${p.app} ${host} ${r.user}`, org.id]);
+  }, `user:${login}`);
 }

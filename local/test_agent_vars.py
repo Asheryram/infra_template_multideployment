@@ -113,5 +113,49 @@ class AgentVars(unittest.TestCase):
             agent.write_vars(self.job([], app="../x"), self.priv, self.key_id)
 
 
+
+class Registry(unittest.TestCase):
+    """The private registry login reaches the server sealed, is written for registry_login, and can be taken back."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.priv = agent.enc_key()
+        cls.pem = agent.public_pem(cls.priv)
+        agent.STATE_DIR = os.path.join(TMP, "state")
+
+    def job(self, registry):
+        return {"id": "j", "app": "shop", "project_id": PROJECT, "vars": {"version": 4, "vars": [], "registry": registry}}
+
+    def reg(self, token, aad=None, **kw):
+        return {"host": "docker.io", "user": "kofi", "key_id": "k1",
+                "sealed": browser_seal(self.pem, token, aad or f"{PROJECT}/registry/token"), **kw}
+
+    def test_written_used_and_removed(self):
+        path = os.path.join(TMP, "state", "registry", "shop.env")
+        ok, report = agent.write_vars(self.job(self.reg("dckr_pat_abc123")), self.priv, "k1")
+        self.assertTrue(ok, report)
+        with open(path) as f:
+            text = f.read()
+        self.assertIn("REGISTRY='docker.io'", text)
+        self.assertIn("REGISTRY_USER='kofi'", text)
+        self.assertIn("REGISTRY_TOKEN='dckr_pat_abc123'", text)
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o640)
+        self.assertNotIn("dckr_pat", report)                               # never in the job output
+        # what registry_login reads back, through bash, as deploy does
+        got = subprocess.check_output(["bash", "-c", '( set +u; . "$1"; printf "%s|%s|%s" "$REGISTRY" "$REGISTRY_USER" "$REGISTRY_TOKEN" )', "_", path], text=True)
+        self.assertEqual(got, "docker.io|kofi|dckr_pat_abc123")
+        ok, report = agent.write_vars(self.job(None), self.priv, "k1")
+        self.assertTrue(ok)
+        self.assertFalse(os.path.exists(path))
+        self.assertIn("removed", report)
+
+    def test_refused(self):
+        for bad in (self.reg("x", aad="99999999-2222-3333-4444-555555555555/registry/token"),   # sealed for another project
+                    self.reg("it's"),                                                          # can't be stored literally
+                    self.reg("t", host="evil host;rm"), self.reg("t", user="a b"), self.reg("t", key_id="old")):
+            ok, report = agent.write_vars(self.job(bad), self.priv, "k1")
+            self.assertFalse(ok, bad)
+            self.assertIn("registry login: not written", report)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

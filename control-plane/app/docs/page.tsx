@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { AGENTS_MD, INFRA_YML, WORKFLOW_YML, cpUrl, fill } from "@/lib/starter";
+import { AGENTS_MD, INFRA_YML, OWN_WORKFLOW_YML, SHIPLET_OTHER_REGISTRY, WORKFLOW_YML, cpUrl, fill } from "@/lib/starter";
 import { Brand } from "../ui";
 
 export const metadata = {
@@ -23,6 +23,7 @@ export default function Docs() {
       <nav className="docs-toc" aria-label="On this page">
         <a href="#before">Before you start</a><a href="#add">1. Add the project</a><a href="#files">2. Add the files</a>
         <a href="#pr">3. Open a pull request</a><a href="#infra-yml">infra.yml</a><a href="#dockerfile">Dockerfile</a>
+        <a href="#registries">Other registries</a><a href="#own-workflow">Your own workflow</a>
         <a href="#deploys">What deploys</a><a href="#variables">Variables and secrets</a><a href="#databases">Databases</a>
         <a href="#access">Who can open previews</a><a href="#agents">Coding agents</a><a href="#trouble">When something fails</a>
       </nav>
@@ -68,8 +69,8 @@ export default function Docs() {
           <tr><td><code>name</code></td><td>The app name, the same as the project in Shiplet.</td></tr>
           <tr><td><code>services.&lt;name&gt;</code></td><td>One entry per container. A service called <code>app</code> or <code>web</code> gets
             the plain address (<code>my-shop.…</code>, previews <code>my-shop-pr-12.…</code>); others get <code>&lt;service&gt;-my-shop.…</code>.</td></tr>
-          <tr><td><code>image</code></td><td>Where the workflow pushes the image, without a tag: <code>ghcr.io/&lt;owner&gt;/&lt;name&gt;</code>.
-            Private is fine.</td></tr>
+          <tr><td><code>image</code></td><td>Where the image is pushed, without a tag: <code>ghcr.io/&lt;owner&gt;/&lt;name&gt;</code>,
+            or any registry (<a href="#registries">other registries</a>). Private is fine.</td></tr>
           <tr><td><code>build_context</code>, <code>dockerfile</code></td><td>Optional: build from a folder (default the repo root,
             with <code>Dockerfile</code> in it).</td></tr>
           <tr><td><code>port</code></td><td>The port the app listens on; it also gets <code>$PORT</code>.</td></tr>
@@ -97,6 +98,28 @@ EXPOSE 3000
 CMD ["node", "server.js"]`}</pre>
         <p className="hint">Python: <code>FROM python:3.12-slim</code>, <code>pip install -r requirements.txt</code>, and start a server such
           as <code>gunicorn -b 0.0.0.0:$PORT app:app</code>. A static site: build it, then serve it with nginx.</p>
+      </section>
+
+      <section id="registries"><h2>Other registries</h2>
+        <p>Images can live anywhere: set <code>image:</code> in infra.yml to where they go, e.g. <code>you/my-shop</code> on Docker Hub,
+          <code>registry.gitlab.com/you/my-shop</code>, or your own registry host.</p>
+        <ul>
+          <li><b>Pushing</b> (the build): GitHub&apos;s registry needs nothing. For any other, add two repository secrets with a token that
+            can push, and pass them to the Shiplet workflow:
+            <pre>{fill(SHIPLET_OTHER_REGISTRY, ex)}</pre></li>
+          <li><b>Pulling</b> (your server): a public image needs nothing. A private one outside GitHub needs a read-only login in Shiplet:
+            project → Settings → <b>Private registry</b>. It&apos;s encrypted in your browser for your server alone.</li>
+        </ul>
+      </section>
+
+      <section id="own-workflow"><h2>Your own workflow</h2>
+        <p>The Shiplet workflow is a convenience, not a requirement. Build however you like (your Dockerfile, build tool, registry,
+          tests) and use Shiplet&apos;s two steps around it: <b>plan</b> (should this run deploy, and where) and <b>deploy</b>. The one rule:
+          push the image named in infra.yml, tagged with the tag you hand to the deploy (letters, digits, <code>. _ -</code>).</p>
+        <pre>{fill(OWN_WORKFLOW_YML, ex)}</pre>
+        <p className="hint">Deploys must come from GitHub Actions: GitHub&apos;s signed identity token is how Shiplet knows which repository is
+          asking, so no secret is ever shared with it. Other CI systems can build and push, then trigger a small Actions workflow
+          like the one above to deploy.</p>
       </section>
 
       <section id="deploys"><h2>What deploys</h2>

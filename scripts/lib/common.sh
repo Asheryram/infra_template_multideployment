@@ -365,16 +365,24 @@ record_owned_images() {
 }
 
 registry_login() {
-  # A registered project can bring its own pull token (private images in its own org).
-  # It gets a separate Docker config so projects never share or overwrite credentials.
-  local user=${REGISTRY_USER:-} token=${REGISTRY_TOKEN:-} pf="$STATE_DIR/projects/${APP:-none}.env"
-  if [[ -f $pf && -n $(meta_get "$pf" REGISTRY_TOKEN) ]]; then
-    user=$(meta_get "$pf" REGISTRY_USER); token=$(meta_get "$pf" REGISTRY_TOKEN)
+  # A project can bring its own pull login (private images): from the dashboard ($STATE_DIR/registry/<app>.env, written
+  # by the agent, any registry) or registered on the server (`infra project set`, $STATE_DIR/projects/<app>.env).
+  # It gets a separate Docker config so projects never share or overwrite credentials. A failed login only warns:
+  # the pull then falls back to the image already on this host, and says so.
+  local user=${REGISTRY_USER:-} token=${REGISTRY_TOKEN:-} host=${REGISTRY:-ghcr.io} f
+  local rf="$STATE_DIR/registry/${APP:-none}.env" pf="$STATE_DIR/projects/${APP:-none}.env"
+  for f in "$rf" "$pf"; do
+    [[ -f $f && -n $(meta_get "$f" REGISTRY_TOKEN) ]] || continue
+    user=$(meta_get "$f" REGISTRY_USER); token=$(meta_get "$f" REGISTRY_TOKEN)
+    [[ $f == "$rf" ]] && host=$(meta_get "$f" REGISTRY)
     export DOCKER_CONFIG="$STATE_DIR/docker/$APP"
     mkdir -p "$DOCKER_CONFIG"; chmod 700 "$DOCKER_CONFIG"
-  fi
+    break
+  done
   [[ -n $user && -n $token ]] || return 0
-  printf '%s' "$token" | docker login "${REGISTRY:-ghcr.io}" -u "$user" --password-stdin >/dev/null
+  if ! printf '%s' "$token" | docker login "$host" -u "$user" --password-stdin >/dev/null 2>&1; then
+    warn "could not log in to $host as $user: check the registry login in the dashboard (project → Settings)"
+  fi
 }
 
 # --------------------------------------------------------------------------- alerts

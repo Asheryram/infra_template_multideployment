@@ -120,3 +120,74 @@ export function initScript() {
     "",
   ].join("\n");
 }
+
+/** For teams who write their own workflow: Shiplet's plan and deploy steps around their own build and registry. */
+export const OWN_WORKFLOW_YML = `# Your own build and registry, Shiplet's plan and deploy around it. Edit the build job freely: what matters is that it
+# pushes the image named in .infradeploy/infra.yml with the tag it hands to the deploy job.
+name: deploy
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+  push:
+    branches: ["**"]
+
+permissions:
+  contents: read
+  id-token: write                   # proves to Shiplet which repo is asking
+  pull-requests: write              # the preview comment
+
+jobs:
+  plan:                             # should this run deploy, and where? (Shiplet → Settings → What deploys)
+    if: github.event.action != 'closed'
+    uses: ${PIPELINE.replace("shiplet.yml", "plan-saas.yml")}
+    with:
+      control-plane: __CP__
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.deploy == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      tag: \${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: tag
+        run: echo "tag=sha-\${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@v3   # Docker Hub; for another registry add registry: <host>
+        with:
+          username: \${{ secrets.DOCKERHUB_USERNAME }}
+          password: \${{ secrets.DOCKERHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          push: true
+          tags: __OWNER__/__APP__:\${{ steps.tag.outputs.tag }}   # the same image as infra.yml
+
+  deploy:
+    needs: [plan, build]
+    uses: ${PIPELINE.replace("shiplet.yml", "deploy-saas.yml")}
+    with:
+      action: deploy
+      env-name: \${{ needs.plan.outputs.env-name }}
+      tag: \${{ needs.build.outputs.tag }}
+      control-plane: __CP__
+
+  destroy:                          # a closed pull request takes its preview with it
+    if: github.event_name == 'pull_request' && github.event.action == 'closed'
+    uses: ${PIPELINE.replace("shiplet.yml", "deploy-saas.yml")}
+    with:
+      action: destroy
+      env-name: pr-\${{ github.event.pull_request.number }}
+      control-plane: __CP__
+`;
+
+/** The one-file pipeline pushing to Docker Hub (or any registry) instead of GitHub's. */
+export const SHIPLET_OTHER_REGISTRY = `jobs:
+  shiplet:
+    uses: ${PIPELINE}
+    with:
+      control-plane: __CP__
+    secrets:
+      registry-username: \${{ secrets.DOCKERHUB_USERNAME }}
+      registry-password: \${{ secrets.DOCKERHUB_TOKEN }}
+`;

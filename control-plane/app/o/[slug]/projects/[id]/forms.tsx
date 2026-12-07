@@ -1,7 +1,7 @@
 "use client";
 import { startTransition, useActionState, useRef, useState } from "react";
 import { seal } from "@/lib/client/seal";
-import { destroyPreview, redeployEnv, removeProject, removeVariable, saveVariable, type Result } from "../../actions";
+import { destroyPreview, redeployEnv, removeProject, removeVariable, saveRegistry, saveVariable, type Result } from "../../actions";
 
 function Message({ r }: { r: Result }) {
   if (r?.error) return <p className="error" role="alert">{r.error}</p>;
@@ -148,4 +148,44 @@ export function CopyBlock({ name, text }: { name: string; text: string }) {
       }}>{done ? "Copied" : "Copy"}</button></div>
     <pre>{text}</pre>
   </div>);
+}
+
+const REGISTRIES: [string, string][] = [["docker.io", "Docker Hub"], ["registry.gitlab.com", "GitLab"], ["ghcr.io", "GitHub (only if not from this repo)"]];
+
+/** The login the server uses to pull this project's images from a private registry. The token is encrypted HERE to the
+ *  server's key; nobody can read it back. */
+export function RegistryForm({ org, project, pubkey, keyId, current }: {
+  org: string; project: string; pubkey: string | null; keyId: string | null; current: { host: string; user: string } | null;
+}) {
+  const [r, action, pending] = useActionState(saveRegistry, null);
+  const [busy, setBusy] = useState(false);
+  const [local, setLocal] = useState<string | null>(null);
+  async function submit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault(); setLocal(null);
+    const f = new FormData(e.currentTarget), token = String(f.get("token") ?? "");
+    f.delete("token");                                      // never sent as it is
+    if (!pubkey || !keyId) return setLocal("The server hasn't published its encryption key yet. Update its agent, then reload.");
+    if (!token || /\s/.test(token)) return setLocal("Paste the token or password, on one line.");
+    setBusy(true);
+    try { f.set("sealed", await seal(pubkey, token, `${project}/registry/token`)); f.set("key_id", keyId); }
+    catch { setBusy(false); return setLocal("Couldn't encrypt it in this browser."); }
+    setBusy(false);
+    startTransition(() => action(f));
+    e.currentTarget.reset();
+  }
+  return (<>
+    {current && <p>Pulling from <code>{current.host}</code> as <code>{current.user}</code>.</p>}
+    <form className="row" onSubmit={submit}>
+      <input type="hidden" name="org" value={org} /><input type="hidden" name="project" value={project} />
+      <label>Registry<input name="host" list="registries" defaultValue={current?.host ?? "docker.io"} required autoCapitalize="none" spellCheck={false} /></label>
+      <datalist id="registries">{REGISTRIES.map(([h, l]) => <option key={h} value={h}>{l}</option>)}</datalist>
+      <label>Username<input name="user" defaultValue={current?.user ?? ""} required autoCapitalize="none" spellCheck={false} /></label>
+      <label>Access token<input name="token" type="password" autoComplete="new-password" placeholder="read-only token" required /></label>
+      <button className="small" disabled={pending || busy}>{busy ? "Encrypting…" : current ? "Replace" : "Save"}</button>
+    </form>
+    {current && <form action={action} className="inline"><input type="hidden" name="org" value={org} /><input type="hidden" name="project" value={project} />
+      <input type="hidden" name="op" value="remove" /><button className="quiet danger" disabled={pending}>Remove the login</button></form>}
+    {local && <p className="error">{local}</p>}
+    <Message r={r} />
+  </>);
 }

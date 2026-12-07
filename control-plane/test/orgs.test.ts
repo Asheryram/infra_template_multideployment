@@ -40,6 +40,7 @@ before(async () => {
   await c.query(sql("011_tracked_branches.sql"));
   await c.query(sql("012_server_metrics.sql"));
   await c.query(sql("013_repo_lookup_pull_token.sql"));
+  await c.query(sql("014_registry_login.sql"));
   await c.end();
   db = await import("../lib/db.ts");
   orgs = await import("../lib/orgs.ts");
@@ -391,6 +392,23 @@ test("a workflow finds its project by repository and app; a pull token lives onl
   assert.equal(job.pull_token, "ghs_" + "y".repeat(36));                                // handed to the agent once…
   const [row] = await db.q<{ pull_token: string | null }>("SELECT pull_token FROM jobs WHERE id = $1", [job.id]);
   assert.equal(row.pull_token, null);                                                    // …and gone from the database
+});
+
+test("a private registry login: admins only, sealed only, sent with the variables, and removable", { skip }, async () => {
+  const m = await projectWithServer("maintainer");
+  const reg = { host: "docker.io", user: "kofi", sealed: SEALED, keyId: m.keyId };
+  assert.equal(await code(vars.setRegistry(m.org, m.p, "m", reg)), 403);
+  const a = await projectWithServer("admin");
+  const ok = { ...reg, keyId: a.keyId };
+  for (const bad of [{ ...ok, host: "evil host" }, { ...ok, user: "a b" }, { ...ok, sealed: "dckr_pat_plaintext" }, { ...ok, keyId: "old" }])
+    assert.equal(await code(vars.setRegistry(a.org, a.p, "a", bad)), 403, JSON.stringify(bad));
+  await vars.setRegistry(a.org, a.p, "a", { ...ok, host: "https://Registry.GitLab.com/v2/" });   // pasted as a URL: the host is kept
+  const payload = await vars.varsPayload(a.p.id);
+  assert.deepEqual(payload.registry, { host: "registry.gitlab.com", user: "kofi", sealed: SEALED, key_id: a.keyId });
+  assert.equal((await db.q("SELECT 1 FROM jobs WHERE project_id = $1 AND action = 'sync-vars' AND status = 'queued'", [a.p.id])).length, 1);
+  await vars.setRegistry(a.org, a.p, "a", { host: "", user: "", sealed: "", keyId: "" });
+  assert.equal((await vars.varsPayload(a.p.id)).registry, null);                                  // the server forgets it
+  await assert.rejects(db.q("UPDATE projects SET registry_host = 'bad host' WHERE id = $1", [a.p.id]));
 });
 
 test("server keys must be RSA of at least 3072 bits", { skip }, async () => {

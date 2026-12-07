@@ -15,7 +15,7 @@ each secret in the browser to that key, so only this server can read it; the con
 """
 import base64, io, json, os, re, shutil, subprocess, sys, tarfile, tempfile, threading, time, urllib.error, urllib.request
 
-VERSION = "0.4.9"
+VERSION = "0.5.0"
 CP = os.environ.get("INFRA_CONTROL_PLANE", "").rstrip("/")
 KEY_FILE = os.environ.get("INFRA_AGENT_KEY_FILE", "/etc/infra/agent.key")
 CLI = os.environ.get("INFRA_CLI", "/opt/infra/bin/infra")
@@ -170,6 +170,40 @@ def env_line(name, value):
     return name + '="' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+REGISTRY_HOST = re.compile(r"^[a-z0-9.-]+(:[0-9]{1,5})?$")
+REGISTRY_USER = re.compile(r"^[A-Za-z0-9._@+-]{1,128}$")
+
+
+def write_registry(job, reg, priv, key_id, gid):
+    """The project's private registry login, where `infra deploy` reads it ($STATE_DIR/registry/<app>.env, used by
+    registry_login with a Docker config of its own). None removes it."""
+    d = os.path.join(STATE_DIR, "registry")
+    path = os.path.join(d, f"{job['app']}.env")
+    if not reg:
+        if os.path.exists(path):
+            os.remove(path)
+            return "registry login: removed"
+        return "registry login: none"
+    host, user = str(reg.get("host") or ""), str(reg.get("user") or "")
+    if not (REGISTRY_HOST.match(host) and REGISTRY_USER.match(user)):
+        raise ValueError("bad registry host or username")
+    if reg.get("key_id") != key_id:
+        raise ValueError("it was encrypted for an earlier key of this server: enter it again in the dashboard")
+    token = open_sealed(priv, reg.get("sealed") or "", f"{job['project_id']}/registry/token")
+    if not token or any(c in token for c in "'\n\r\0"):
+        raise ValueError("the token has characters that can't be stored")
+    os.makedirs(d, exist_ok=True)
+    os.chown(d, 0, gid); os.chmod(d, 0o2750)
+    tmp = path + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640)
+    with os.fdopen(fd, "w") as f:
+        f.write(f"# Managed by the control plane: the private registry login for {job['app']}.\n"
+                f"REGISTRY='{host}'\nREGISTRY_USER='{user}'\nREGISTRY_TOKEN='{token}'\n")
+    os.chown(tmp, 0, gid); os.chmod(tmp, 0o640)
+    os.replace(tmp, path)
+    return f"registry login: {host} as {user}"
+
+
 def write_vars(job, priv, key_id):
     """Make the server's variable files match the dashboard: one managed file per scope, the same files
     `infra secrets edit` uses. Hand-made files are never overwritten or removed. Returns (ok, report)."""
@@ -230,6 +264,11 @@ def write_vars(job, priv, key_id):
                 if fh.read(len(MANAGED)) == MANAGED:
                     os.remove(path)
                     report.append(f"{f}: removed (no variables left)")
+    if "registry" in payload:                                    # agents before 0.5.0 never see this key: nothing changes
+        try:
+            report.append(write_registry(job, payload["registry"], priv, key_id, gid))
+        except Exception as e:
+            problems.append(f"registry login: not written ({e.__class__.__name__ if not str(e) else e})")
     report.append(f"variables version {payload.get('version')} written to {d}. Redeploy an environment to apply them.")
     return not problems, "\n".join(report + [f"PROBLEM: {p}" for p in problems])
 

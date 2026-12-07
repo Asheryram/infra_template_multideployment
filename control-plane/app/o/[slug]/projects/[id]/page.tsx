@@ -6,7 +6,7 @@ import { CAN, Denied, atLeast, orgFor } from "@/lib/orgs";
 import { listVars, liveEnvs, projectIn, roleForScope } from "@/lib/vars";
 import { lastInfo, previewData, roleFor } from "@/lib/databases";
 import { listAgentTokens, listGroups, listGuestLinks, previewGroups } from "@/lib/access";
-import { CopyBlock, DeleteVariable, Destroy, Redeploy, RemoveProject, VariableForm } from "./forms";
+import { CopyBlock, DeleteVariable, Destroy, RegistryForm, Redeploy, RemoveProject, VariableForm } from "./forms";
 import { AGENTS_MD, INFRA_YML, WORKFLOW_YML, cpUrl, fill } from "@/lib/starter";
 import { AutoCreate, EnvDatabases, PreviewDataForm, Rebuild } from "./db-forms";
 import { AgentTokens, GuestLinks, MembersAccess } from "../../access-forms";
@@ -76,6 +76,14 @@ export default async function ProjectPage({ params, searchParams }: {
         <Card title="What deploys">
           {isAdmin ? <EditTracking org={org.slug} project={p.id} t={p} />
             : <><p>{tracks(p)}</p><p className="row-sub">Admins change this.</p></>}
+        </Card>
+        <Card title="Private registry">
+          <p className="row-sub">Only for images in a private registry other than this repository&apos;s own GitHub packages (those need
+            nothing). Use a read-only token: Docker Hub → Account settings → Personal access tokens, read-only.
+            It&apos;s encrypted in your browser for {p.server} alone.</p>
+          {isAdmin ? <RegistryForm org={org.slug} project={p.id} pubkey={p.enc_pubkey} keyId={p.enc_key_id}
+              current={p.registry_host && p.registry_user ? { host: p.registry_host, user: p.registry_user } : null} />
+            : <p>{p.registry_host ? <>Pulling from <code>{p.registry_host}</code> as <code>{p.registry_user}</code>.</> : "None."} <span className="kv">Admins change this.</span></p>}
         </Card>
         {canEdit && <Card title="Remove project">
           <p className="row-sub">Stops deploys from {p.repo}. Environments already running on {p.server} keep running.</p>
@@ -186,6 +194,8 @@ async function SetupTab({ org, p }: { org: O; p: P }) {
     <Card title="2. Check three things">
       <ul className="plain checks-list">
         <li><b>A Dockerfile</b> at the repository root builds and runs the app. <Link href="/docs#dockerfile">Examples</Link></li>
+        <li><b>Another registry</b> than GitHub&apos;s, or <b>your own workflow</b>? Both work: <Link href="/docs#registries">registries</Link>,
+          {" "}<Link href="/docs#own-workflow">your own workflow</Link>.</li>
         <li><b>port</b> in <code>infra.yml</code> is the port the app listens on, and <b>health_path</b> answers 200 once it&apos;s up.</li>
         <li>In GitHub, <b>Settings → Actions → General → Workflow permissions</b> allows read and write (the default on new repositories).</li>
       </ul>

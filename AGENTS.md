@@ -26,7 +26,7 @@ same PR, and move "next up" at the top of the plan.
 Run these before every commit. They need no server:
 
 ```bash
-find . -name '*.sh' -not -path './app-kit/*' -print0 | xargs -0 shellcheck -x -S warning && shellcheck -x -S warning bin/infra
+find . -type f -name '*.sh' -not -path './app-kit/*' -not -path '*/node_modules/*' -print0 | xargs -0 shellcheck -x -S warning && shellcheck -x -S warning bin/infra
 bash local/test-manifest-parser.sh
 bash local/test-db-loops.sh
 bash local/test-resource-limits.sh
