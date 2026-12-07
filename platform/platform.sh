@@ -346,7 +346,7 @@ SQL
     # Start the GitOps watcher now that the platform (webhook endpoint) is up.
     if systemctl is-enabled infra-gitops.service >/dev/null 2>&1; then
       # A system unit: restarting it needs root. The platform itself is already up, so never fail here.
-      if systemctl restart infra-gitops.service 2>/dev/null; then
+      if systemctl --no-ask-password restart infra-gitops.service 2>/dev/null; then
         log "GitOps watcher started (infra-gitops.service) — polls GitHub every 30s for all registered projects"
       else
         warn "could not restart the GitOps watcher as $(id -un). As root run:  systemctl restart infra-gitops"
