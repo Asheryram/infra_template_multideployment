@@ -16,5 +16,6 @@ export function middleware(req: NextRequest) {
   return NextResponse.redirect(to, 308);
 }
 
-// everything except Next's own static files
-export const config = { matcher: ["/((?!_next/static|_next/image|favicon.ico|icon.svg).*)"] };
+// Pages people open in a browser. Not /api/v1 (agents and GitHub Actions POST there and don't follow redirects, so a
+// server or repo still configured with an older address keeps working), and not Next's own static files.
+export const config = { matcher: ["/((?!api/v1/|_next/static|_next/image|favicon.ico|icon.svg).*)"] };
