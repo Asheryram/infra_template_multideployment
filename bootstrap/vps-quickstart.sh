@@ -5,6 +5,10 @@
 #   curl -fsSL https://raw.githubusercontent.com/Asheryram/infra_template_multideployment/saas/bootstrap/vps-quickstart.sh \
 #     | bash -s -- 'ssh-ed25519 AAAA... you@phone'
 #
+# Private repo: export GITHUB_TOKEN (fine-grained, this repo only, Contents: read) first and add
+# -H "Authorization: Bearer $GITHUB_TOKEN" to curl. The token is used for git over an HTTP header and is never
+# written to disk.
+#
 # Uses <ip>.sslip.io with a self-signed certificate (browser warning, no domain needed). Idempotent: run it again
 # after a failure. Afterwards root and password logins are OFF: log in as ADMIN_USER (default "ash") with that key.
 set -Eeuo pipefail
@@ -26,10 +30,15 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq && apt-get install -y -qq git curl openssl >/dev/null
 
 say "repo ($BRANCH) → $ROOT"
+git_auth=()
+if [[ -n ${GITHUB_TOKEN:-} ]]; then
+  git_auth=(-c "http.https://github.com/.extraheader=Authorization: Basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)")
+fi
 if [[ -d $ROOT/.git ]]; then
-  git -C "$ROOT" fetch -q origin "$BRANCH" && git -C "$ROOT" checkout -q "$BRANCH" && git -C "$ROOT" reset -q --hard "origin/$BRANCH"
+  git "${git_auth[@]}" -C "$ROOT" fetch -q origin "$BRANCH"
+  git -C "$ROOT" checkout -q "$BRANCH" && git -C "$ROOT" reset -q --hard "origin/$BRANCH"
 else
-  git clone -q --branch "$BRANCH" "$REPO" "$ROOT"
+  git "${git_auth[@]}" clone -q --branch "$BRANCH" "$REPO" "$ROOT"
 fi
 
 IP=$(curl -fsS4 https://api.ipify.org || hostname -I | awk '{print $1}')
