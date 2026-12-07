@@ -20,6 +20,10 @@ E2E_PG=postgres://postgres@localhost:5432 bash test/e2e/run.sh     # control pla
 
 ## Deploy to Vercel
 
+The Vercel project is connected to this repository: every push to `saas` deploys production (build command
+`DATABASE_URL="$DATABASE_URL_DIRECT" node scripts/migrate.mjs && next build`, so migrations run first). Other branches
+get preview deployments behind Vercel Authentication.
+
 1. New Vercel project from this repo, **Root Directory** `control-plane`.
 2. Neon: create a project **in the same region as your Vercel functions**; run `npm run migrate` once with its *direct*
    URL; set `DATABASE_URL` in Vercel to the *pooled* URL.
