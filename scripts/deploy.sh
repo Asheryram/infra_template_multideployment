@@ -117,7 +117,10 @@ if [[ $PREVIEW == true && ! -f $STACK_DIR/meta.env ]]; then
   n=$(count_previews)
   (( n < MAX_PREVIEWS )) || die "preview limit reached ($n/$MAX_PREVIEWS)"
   if [[ -n ${MAX_PREVIEWS_PER_APP:-} ]]; then
-    app_n=$(find "$DEPLOY_ROOT/$APP" -mindepth 1 -maxdepth 1 -type d -name 'pr-*' 2>/dev/null | wc -l)
+    app_n=0   # an app's first preview: its folder doesn't exist yet (find would fail the pipeline)
+    if [[ -d $DEPLOY_ROOT/$APP ]]; then
+      app_n=$(find "$DEPLOY_ROOT/$APP" -mindepth 1 -maxdepth 1 -type d -name 'pr-*' | wc -l)
+    fi
     (( app_n < MAX_PREVIEWS_PER_APP )) \
       || die "per-app preview limit reached ($app_n/$MAX_PREVIEWS_PER_APP)"
   fi
