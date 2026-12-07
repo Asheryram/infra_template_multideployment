@@ -105,8 +105,10 @@ case $action in
       if db_exists "$name"; then exists=true; size=$(sql_scalar "SELECT pg_size_pretty(pg_database_size('$name'))"); fi
       items+=("$(jq -cn --arg id "$id" --arg service "$svc" --arg inject_as "$inject" --arg name "$name" --arg size "$size" \
         --arg url "$([[ $created == true ]] && db_url_for "$SD" "$name" || true)" \
+        --arg origin "$(db_origin_get "$SD" "$name" from)" --arg origin_at "$(db_origin_get "$SD" "$name" at)" \
         --argjson created "$created" --argjson exists "$exists" --argjson wiped "$wiped" \
-        '{id:$id, service:$service, inject_as:$inject_as, name:$name, created:$created, exists:$exists, wiped:$wiped, size:$size, url:$url}')")
+        '{id:$id, service:$service, inject_as:$inject_as, name:$name, created:$created, exists:$exists, wiped:$wiped, size:$size, url:$url,
+          origin:$origin, origin_at:$origin_at}')")
     done 3<<< "$rows"
     json=$(printf '%s\n' "${items[@]:-}" | jq -cs '[ .[] | select(. != null) ]')
     if [[ ${3:-} == --json ]]; then jq -cn --argjson databases "$json" '{databases:$databases}'
@@ -145,6 +147,7 @@ case $action in
       db_is_created "$SD" "$name" || continue
       if db_exists "$name"; then psql_admin -c "DROP DATABASE \"$name\" WITH (FORCE)"; fi
       touch "$SD/.db_wiped_$name"        # later deploys must NOT bring it back — only `create` does
+      rm -f "$SD/.db_origin_$name"
       n=$((n + 1))
     done 3<<< "$rows"
     log "$n database(s) wiped — apply with: infra redeploy $app $env (the URL is no longer injected)"
@@ -253,6 +256,7 @@ case $action in
       | docker exec -i "$PG_CONTAINER" pg_restore -U postgres -d "$dst" --clean --if-exists \
           --no-owner --role="$dst" --single-transaction --exit-on-error \
       || die "seed failed — $app/$env was left unchanged"
+    db_origin_set "$SD" "$dst" "env:$from"
     log "seeded $app/$env ($DBID) from $app/$from — restart the app if it caches data: infra redeploy $app $env"
     ;;
 

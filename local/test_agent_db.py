@@ -138,5 +138,43 @@ class Commands(unittest.TestCase):
             self.assertIn("AUTO_CREATE=preview,staging\n", f.read())
 
 
+
+class Status(unittest.TestCase):
+    """Database status travels with every database job (and deploy), without the connection URL."""
+
+    def setUp(self):
+        self.cli = os.path.join(TMP, "fake-infra")
+        with open(self.cli, "w") as f:
+            f.write("""#!/bin/sh
+echo "$@" >> "$0.calls"
+[ "$4" = "nope-env" ] && exit 3
+case "$1 $2" in
+  "db info") echo 'log line'; echo '{"databases":[{"id":"web:DATABASE_URL","name":"shop_pr_3","created":true,"exists":true,"wiped":false,"size":"8 MB","url":"postgres://shop_pr_3:SECRET@pg/shop_pr_3","origin":"preview-data","origin_at":"2026-12-07T15:00:00Z"}]}' ;;
+  "db wipe") echo wiped ;;
+  "db create") echo created ;;
+  "redeploy shop") echo redeployed ;;
+  *) exit 3 ;;
+esac
+""")
+        os.chmod(self.cli, 0o755)
+        self.old, agent.CLI = agent.CLI, self.cli
+
+    def tearDown(self):
+        agent.CLI = self.old
+
+    def test_reset_reports_the_new_state_without_secrets(self):
+        r = agent.run_db({"id": "j-status", "app": "shop", "project_id": PROJECT, "requested_by": "user:a",
+                          "params": {"op": "reset", "env": "pr-3"}}, None)
+        self.assertEqual(r["status"], "succeeded")
+        d = r["result"]["databases"][0]
+        self.assertEqual((d["origin"], d["origin_at"], d["size"]), ("preview-data", "2026-12-07T15:00:00Z", "8 MB"))
+        self.assertNotIn("url", d)
+        self.assertNotIn("SECRET", json.dumps(r))
+        with open(self.cli + ".calls") as f:
+            self.assertEqual(f.read().splitlines()[-1], "db info shop pr-3 --json")
+
+    def test_unreadable_status_is_simply_left_out(self):
+        self.assertIsNone(agent.db_status("shop", "nope-env"))       # the CLI fails: no status, no error
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

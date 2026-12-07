@@ -421,6 +421,25 @@ test("database operations follow the roles, and prod data is never wiped or over
   assert.deepEqual(j.params, { op: "seed", env: "staging", from: "develop" });
 });
 
+test("database status comes from whichever job reported it last: deploys, database jobs or a check", { skip }, async () => {
+  const d = await dbs();
+  const a = await withEnvs("admin", ["pr-3"]);
+  const st = (size: string) => JSON.stringify({ databases: [{ id: "web:DATABASE_URL", name: "x", created: true, exists: true, wiped: false, size,
+    origin: "preview-data", origin_at: "2026-12-07T15:00:00Z" }] });
+  const add = (action: string, params: unknown, result: string | null, ago: string) => db.q(
+    `INSERT INTO jobs (project_id, server_id, action, env, params, status, result, finished_at)
+     VALUES ($1, $2, $3, 'pr-3', $4, 'succeeded', $5, now() - $6::interval)`, [a.p.id, a.p.server_id, action, params, result, ago]);
+  await add("db", { op: "info", env: "pr-3" }, st("1 MB"), "3 hours");
+  await add("deploy", null, st("2 MB"), "2 hours");
+  await add("db", { op: "template", env: "template" }, st("9 MB"), "1 hour");     // not this environment's state
+  await add("redeploy", null, null, "30 minutes");                                 // an older agent: no status sent
+  const [i] = (await d.lastInfo(a.p.id)).filter((x) => x.env === "pr-3");
+  assert.equal(i.result.databases[0].size, "2 MB");
+  assert.equal(i.result.databases[0].origin, "preview-data");
+  await add("db", { op: "reset", env: "pr-3" }, st("3 MB"), "1 minute");
+  assert.equal((await d.lastInfo(a.p.id)).find((x) => x.env === "pr-3")!.result.databases[0].size, "3 MB");
+});
+
 test("preview data: sources are validated, live sources need clean-up or an explicit 'no real data'", { skip }, async () => {
   const d = await dbs();
   const m = await withEnvs("maintainer", ["prod", "staging"]);

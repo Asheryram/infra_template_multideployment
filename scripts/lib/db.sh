@@ -187,12 +187,25 @@ db_url_for() { echo "postgres://$2:$(<"$1/.db_password_$2")@$PG_CONTAINER:5432/$
 # db_provision <stack_dir> <dbname> <fixed_pw|""> <env class> [template db]: create role + database (idempotent).
 # The template is only used when the database does not exist yet.
 db_provision() {
-  local sd=$1 db=$2 fixed=$3 cls=$4 tpl=${5:-} pwfile="$1/.db_password_$2"
+  local sd=$1 db=$2 fixed=$3 cls=$4 tpl=${5:-} pwfile="$1/.db_password_$2" existed=false
   if [[ -n $fixed ]]; then ( umask 077; printf '%s\n' "$fixed" > "$pwfile" )
   elif [[ ! -s $pwfile ]]; then ( umask 077; openssl rand -hex 24 > "$pwfile" ); fi
   rm -f "$sd/.db_wiped_$db"
+  db_exists "$db" && existed=true
   db_ensure "$db" "$db" "$(<"$pwfile")" "$tpl" "$cls"
+  # where a newly created database's data came from (shown by `infra db info`, and in the dashboard)
+  if [[ $existed == false ]]; then
+    if [[ -n $tpl ]] && db_exists "$tpl"; then db_origin_set "$sd" "$db" preview-data; else db_origin_set "$sd" "$db" empty; fi
+  fi
 }
+
+# db_origin_set <stack_dir> <db> <from>: records how a database got its data, and when (.db_origin_<db>: from=…, at=…).
+# from: preview-data (cloned from the cleaned template), empty, or env:<name> (a copy of another environment).
+db_origin_set() {
+  ( umask 077; printf 'from=%s\nat=%s\n' "$3" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$1/.db_origin_$2" )
+}
+# db_origin_get <stack_dir> <db> <key>: one field of the record, or nothing.
+db_origin_get() { [[ -f $1/.db_origin_$2 ]] && sed -n "s/^$3=//p" "$1/.db_origin_$2" | head -n1 || true; }
 
 # db_provision_declared <stack_dir> <app> <env> <id> <dbname> <fixed_pw|""> <number of declared databases>
 # Creates one declared database; previews are cloned from the app's sanitised seed template when one is set.

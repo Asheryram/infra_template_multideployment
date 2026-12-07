@@ -77,12 +77,15 @@ export async function dbAction(org: Org, p: Project, login: string, op: Op, env:
 }
 
 /** The newest database listing the server sent for an environment. */
+/** Each environment's latest known database state. Agents from 0.4.7 send it with every deploy, redeploy and database
+ *  job (and a Check), so it's current without anyone asking. */
 export async function lastInfo(projectId: string) {
   return q<{ env: string; result: { databases: { id: string; service: string; inject_as: string; name: string; created: boolean;
-    exists: boolean; wiped: boolean; size: string }[] }; at: Date }>(
-    `SELECT DISTINCT ON (env) env, result, finished_at AS at FROM jobs
-      WHERE project_id = $1 AND action = 'db' AND params->>'op' = 'info' AND status = 'succeeded' AND result IS NOT NULL
-      ORDER BY env, finished_at DESC`, [projectId]);
+    exists: boolean; wiped: boolean; size: string; origin?: string; origin_at?: string }[] }; at: Date }>(
+    `SELECT DISTINCT ON (env) COALESCE(NULLIF(params->>'env', ''), env) AS env, result, finished_at AS at FROM jobs
+      WHERE project_id = $1 AND finished_at IS NOT NULL AND jsonb_typeof(result->'databases') = 'array'
+        AND (action IN ('deploy', 'redeploy') OR (action = 'db' AND params->>'op' IN ('info', 'create', 'wipe', 'seed', 'reset')))
+      ORDER BY COALESCE(NULLIF(params->>'env', ''), env), finished_at DESC`, [projectId]);
 }
 
 // ── preview data ─────────────────────────────────────────────────────────────────────────────────────────────────

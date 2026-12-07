@@ -146,9 +146,10 @@ async function DatabasesTab({ org, p, envs, envNames, canEdit, isAdmin }: {
         <ul className="list2">{envs.map((e) => {
           const i = info.get(e.env), need = roleFor("create", e.env);
           return (<li key={e.env} className="row2 stack-row">
-            <div className="row-main"><div className="row-title">{e.env} {i && <span className="kv">· checked {ago(i.at)}</span>}</div>
+            <div className="row-main"><div className="row-title">{e.env} {i && <span className="kv">· as of {ago(i.at)}</span>}</div>
               <EnvDatabases org={org.slug} project={p.id} env={e.env} dbs={i ? i.result.databases : null}
-                sources={envNames.filter((n) => !n.startsWith("pr-"))} canChange={!!need && atLeast(org.role, need)} /></div>
+                sources={envNames.filter((n) => !n.startsWith("pr-"))} canChange={!!need && atLeast(org.role, need)}
+                previewDataAt={pd?.status === "succeeded" && pd.finished_at ? new Date(pd.finished_at).toISOString() : null} /></div>
           </li>);
         })}</ul>)}
       <p className="row-sub">Changes redeploy that environment. Production data is never wiped, overwritten or copied from here:

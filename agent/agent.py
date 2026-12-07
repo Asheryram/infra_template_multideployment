@@ -15,7 +15,7 @@ each secret in the browser to that key, so only this server can read it; the con
 """
 import base64, io, json, os, re, shutil, subprocess, sys, tarfile, time, urllib.error, urllib.request
 
-VERSION = "0.4.6"
+VERSION = "0.4.7"
 CP = os.environ.get("INFRA_CONTROL_PLANE", "").rstrip("/")
 KEY_FILE = os.environ.get("INFRA_AGENT_KEY_FILE", "/etc/infra/agent.key")
 CLI = os.environ.get("INFRA_CLI", "/opt/infra/bin/infra")
@@ -432,6 +432,23 @@ def apply_settings(app, auto_create, access):
         os.replace(tmp, os.path.join(d, f"{app}.env"))
 
 
+def db_status(app, env):
+    """The environment's databases as `infra db info --json` reports them, without connection URLs (they hold the
+    password and never leave the server), or None when it can't be read. Sent with every deploy and database job so
+    the dashboard never has to ask."""
+    try:
+        p = subprocess.run([CLI, "db", "info", app, env, "--json"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           text=True, timeout=60)
+        if p.returncode != 0:
+            return None
+        data = json.loads(ANSI.sub("", p.stdout).strip().splitlines()[-1])
+        for d in data.get("databases", []):
+            d.pop("url", None)
+        return data if isinstance(data.get("databases"), list) else None
+    except Exception:
+        return None
+
+
 def run_db(job, enc):
     out, result, ok, cleanup = [], None, True, []
     try:
@@ -448,6 +465,7 @@ def run_db(job, enc):
                     d.pop("url", None)          # holds the password: never leaves the server
                 result = data
                 out.append(f"{len(data.get('databases', []))} database(s) declared")
+                continue
             else:
                 out.append(f"── {label}\n{text.strip()}")
             if p.returncode != 0:
@@ -463,6 +481,9 @@ def run_db(job, enc):
     finally:
         for d in cleanup:
             shutil.rmtree(d, ignore_errors=True)
+    p = job.get("params") or {}
+    if result is None and p.get("op") in ("create", "wipe", "seed", "reset") and NAME.match(p.get("env") or ""):
+        result = db_status(job["app"], p["env"])          # the state after the change, success or not
     r = {"status": "succeeded" if ok else "failed", "output": redact("\n".join(out))[-20000:]}
     if result is not None:
         r["result"] = result
@@ -786,6 +807,10 @@ def run(job, key, enc=None):
         meta = read_meta(job["app"], job["env"]) if ok and job["action"] in ("deploy", "redeploy") else {}
         result = {"status": "succeeded" if ok else "failed", "output": "".join(out)[-20000:],
                   "url": meta.get("URL", ""), "urls": meta.get("URLS", "")}
+        if ok and job["action"] in ("deploy", "redeploy"):
+            dbs = db_status(job["app"], job["env"])
+            if dbs is not None:
+                result["result"] = dbs
     except _Done as d:
         result = d.result
     except Exception as e:                        # a refused or broken job is a failed job, never a crashed agent

@@ -3,6 +3,7 @@ import { startTransition, useActionState, useState } from "react";
 import { upload } from "@vercel/blob/client";
 import { seal, sealFile } from "@/lib/client/seal";
 import { databaseAction, rebuildPreview, saveAutoCreate, savePreviewData, type Result } from "../../actions";
+import { ago } from "../../../../ui";
 
 function Message({ r }: { r: Result }) {
   if (r?.error) return <p className="error" role="alert">{r.error}</p>;
@@ -11,11 +12,21 @@ function Message({ r }: { r: Result }) {
 }
 const Hidden = ({ v }: { v: Record<string, string> }) => <>{Object.entries(v).map(([k, x]) => <input key={k} type="hidden" name={k} value={x} />)}</>;
 
-type Db = { id: string; name: string; created: boolean; exists: boolean; wiped: boolean; size: string };
+type Db = { id: string; name: string; created: boolean; exists: boolean; wiped: boolean; size: string; origin?: string; origin_at?: string };
+
+/** "from the preview data, 2 d ago" — where a database's data came from, as the server recorded it. */
+function originLabel(d: Db) {
+  if (!d.origin) return null;
+  const what = d.origin === "preview-data" ? "from the preview data" : d.origin === "empty" ? "created empty"
+    : d.origin.startsWith("env:") ? `copy of ${d.origin.slice(4)}` : d.origin;
+  return d.origin_at ? `${what}, ${ago(d.origin_at)}` : what;
+}
 
 /** Look at, create, wipe or refill one environment's databases. Each button starts a job and opens its live log. */
-export function EnvDatabases({ org, project, env, dbs, sources, canChange }: {
+export function EnvDatabases({ org, project, env, dbs, sources, canChange, previewDataAt }: {
   org: string; project: string; env: string; dbs: Db[] | null; sources: string[]; canChange: boolean;
+  /** when the preview data was last rebuilt (ISO), to tell a preview whose copy is older */
+  previewDataAt?: string | null;
 }) {
   const [r, action, pending] = useActionState(databaseAction, null);
   const [confirmOp, setConfirm] = useState<"" | "wipe" | "reset">("");
@@ -30,7 +41,10 @@ export function EnvDatabases({ org, project, env, dbs, sources, canChange }: {
       ? <p className="muted">This app declares no databases in <code>.infradeploy/infra.yml</code>.</p>
       : <ul className="plain">{dbs.map((d) => (
           <li key={d.id}><code>{d.id}</code> · {d.created ? (d.exists ? <span className="ok">ready, {d.size}</span> : <span className="error">missing in Postgres</span>)
-            : d.wiped ? <span className="muted">wiped</span> : <span className="muted">not created</span>}</li>))}</ul>}
+            : d.wiped ? <span className="muted">wiped</span> : <span className="muted">not created</span>}
+            {d.created && originLabel(d) && <span className="kv"> · {originLabel(d)}</span>}
+            {preview && d.created && d.origin === "preview-data" && d.origin_at && previewDataAt && new Date(previewDataAt) > new Date(d.origin_at)
+              && <> <span className="badge2 busy">older than the preview data</span></>}</li>))}</ul>}
     <div className="actions">
       <form action={action} className="inline"><Hidden v={{ ...base, op: "info" }} /><button className="small quiet-btn" disabled={pending}>Check</button></form>
       {canChange && missing && (
