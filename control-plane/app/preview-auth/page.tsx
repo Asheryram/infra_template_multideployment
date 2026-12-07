@@ -20,12 +20,12 @@ export default async function PreviewAuth({ searchParams }: { searchParams: Prom
   const u = await currentUser();
   const here = `/preview-auth?${new URLSearchParams({ server, app, env, host, rd })}`;
   if (!u) return (
-    <>
+    <div className="gate-card">
       <h1>Sign in to see this preview</h1>
-      <p className="lead">Previews are only for members of the team that owns them.</p>
+      <p className="lead">It belongs to <b>{app}</b>. Previews open for members of the team that owns them, signed in with GitHub.</p>
       <form action={async () => { "use server"; await signIn("github", { redirectTo: here }); }}>
-        <button>Sign in with GitHub</button></form>
-    </>);
+        <button className="gh-plain">Sign in with GitHub</button></form>
+    </div>);
 
   const [p] = await q<{ id: string; org_id: string; org: string; suspended: boolean }>(
     `SELECT p.id, p.org_id, o.name AS org, o.suspended_at IS NOT NULL AS suspended
@@ -41,5 +41,5 @@ export default async function PreviewAuth({ searchParams }: { searchParams: Prom
 }
 
 function Denied({ why }: { why: string }) {
-  return (<><h1>No access</h1><p className="lead">{why}</p><p><a href="/dashboard">Go to your dashboard</a></p></>);
+  return (<div className="gate-card"><h1>No access</h1><p className="lead">{why}</p><p><a href="/dashboard">Go to your dashboard</a></p></div>);
 }

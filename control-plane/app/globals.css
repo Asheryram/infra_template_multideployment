@@ -99,3 +99,86 @@ details.panel summary { cursor: pointer; font-weight: 600; color: var(--accent);
   .dbenv .actions > form.inline, .dbenv .actions > button { flex: 0 0 auto; }
   table.cards td[data-label=""] .dbenv { width: 100%; text-align: left; }
 }
+
+/* ── landing (signed out) ────────────────────────────────────────────────────────────────────────────────────────── */
+body:has(.landing) { background: #eef2f6; }
+main:has(.landing) { max-width: 1120px; }
+.landing { --l-ink: #13233a; --l-soft: #4a5a70; --l-green: #1f7a52; --l-amber: #b7791f; --l-line: #d5dde7; color: var(--l-ink); }
+.landing h1, .landing h2, .landing h3 { color: var(--l-ink); }
+.landing section { background: none; border: 0; border-radius: 0; padding: 0; }
+.l-top { display: flex; align-items: center; padding: 4px 0 40px; }
+.l-mark { display: inline-flex; align-items: center; gap: 10px; font-weight: 800; font-size: 19px; letter-spacing: -0.02em; color: var(--l-ink); }
+.l-mark svg { width: 28px; height: 28px; color: var(--l-ink); }
+
+.landing .l-hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 56px; align-items: center; padding-bottom: 72px; }
+.l-hero h1 { font-size: clamp(34px, 5.2vw, 58px); line-height: 1.02; letter-spacing: -0.035em; font-weight: 850; margin: 0 0 20px; max-width: 15ch; }
+.l-lead { font-size: 18px; line-height: 1.55; color: var(--l-soft); margin: 0 0 28px; max-width: 34em; }
+.l-lead em { font-style: normal; color: var(--l-ink); font-weight: 600; }
+.l-note { font-size: 13.5px; color: var(--l-soft); margin: 12px 0 0; }
+button.gh { display: inline-flex; align-items: center; gap: 10px; background: var(--l-ink); color: #fff; font-weight: 600;
+  font-size: 16px; padding: 13px 22px; border-radius: 8px; }
+button.gh:hover { background: #1d3354; }
+button.gh:focus-visible, .landing a:focus-visible { outline: 3px solid #7aa7e8; outline-offset: 2px; }
+
+/* the pull request: the thing this product makes */
+.pr { margin: 0; background: #fff; border: 1px solid var(--l-line); border-radius: 12px; overflow: hidden;
+  box-shadow: 0 1px 0 #fff inset, 0 24px 48px -28px rgba(19, 35, 58, 0.45); font-size: 14px; }
+.pr-head { padding: 18px 20px 14px; border-bottom: 1px solid var(--l-line); }
+.pr-head b { font-size: 16px; } .pr-num { color: var(--l-soft); font-size: 16px; }
+.pr-head p { margin: 6px 0 0; color: var(--l-soft); font-size: 13px; }
+.pr-state { display: inline-block; background: var(--l-green); color: #fff; font-size: 12px; font-weight: 600; padding: 2px 10px;
+  border-radius: 999px; margin-right: 8px; vertical-align: 2px; }
+.pr-comment { margin: 16px; border: 1px solid var(--l-line); border-radius: 8px; }
+.pr-who { display: flex; align-items: center; gap: 8px; padding: 9px 12px; background: #f6f8fa; border-bottom: 1px solid var(--l-line);
+  font-weight: 600; font-size: 13px; border-radius: 8px 8px 0 0; }
+.pr-who span:not(.pr-avatar) { font-weight: 400; color: var(--l-soft); }
+.pr-avatar { width: 20px; height: 20px; border-radius: 50%; background: conic-gradient(var(--l-ink) 0 25%, #3d5a80 0 50%, var(--l-ink) 0 75%, #3d5a80 0); }
+.pr-status { position: relative; padding: 14px 12px 6px; font-weight: 700; font-size: 15px; min-height: 2.6em; }
+.pr-status .pending { color: var(--l-amber); font-weight: 600; font-size: 13.5px; }
+.pr-status .ready { position: absolute; left: 12px; top: 14px; color: var(--l-green); opacity: 0; }
+.pr table { margin: 0 12px; width: calc(100% - 24px); font-size: 13px; }
+.pr td { border-bottom: 1px solid #edf1f5; padding: 7px 4px; }
+.pr td:first-child { color: var(--l-soft); width: 72px; }
+.pr td code { font-size: 12.5px; word-break: break-all; }
+.pr tr { opacity: 0.25; }
+.pass { color: var(--l-green); font-weight: 600; }
+.pr-foot { margin: 0; padding: 10px 12px 12px; color: var(--l-soft); font-size: 12.5px; }
+/* the one moment of motion: deploying → ready, once */
+@keyframes l-fade-out { to { opacity: 0; } }
+@keyframes l-fade-in { to { opacity: 1; } }
+.pr-status .pending { animation: l-fade-out .35s ease 1.6s forwards; }
+.pr-status .ready { animation: l-fade-in .4s ease 1.95s forwards; }
+.pr tr { animation: l-fade-in .4s ease forwards; }
+.pr tr:nth-child(1) { animation-delay: 2.1s; } .pr tr:nth-child(2) { animation-delay: 2.25s; } .pr tr:nth-child(3) { animation-delay: 2.4s; }
+@media (prefers-reduced-motion: reduce) {
+  .pr-status .pending { display: none; } .pr-status .ready, .pr tr { opacity: 1; animation: none; }
+}
+
+.landing .l-why, .landing .l-how, .landing .l-own { border-top: 1px solid var(--l-line); padding: 48px 0 48px; }
+.landing h2 { font-size: 26px; letter-spacing: -0.02em; margin: 0 0 24px; }
+.l-why ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 28px 48px; }
+.l-why li { border-left: 3px solid var(--l-ink); padding-left: 18px; }
+.l-why h3 { font-size: 17px; margin: 0 0 6px; letter-spacing: -0.01em; }
+.l-why p, .l-how li, .l-own p { color: var(--l-soft); line-height: 1.6; margin: 0; max-width: 36em; }
+.l-how ol { margin: 0; padding: 0; list-style: none; counter-reset: step; display: grid; gap: 18px; max-width: 46em; }
+.l-how li { counter-increment: step; display: grid; grid-template-columns: 36px 1fr; gap: 14px; align-items: baseline; }
+.l-how li::before { content: counter(step); font-weight: 800; font-size: 22px; color: var(--l-ink); }
+.l-how li b { color: var(--l-ink); }
+.landing .l-own { padding-bottom: 24px; } .l-own p { margin-bottom: 22px; }
+
+@media (max-width: 820px) {
+  .landing .l-hero { grid-template-columns: 1fr; gap: 36px; padding-bottom: 48px; }
+  .l-why ul { grid-template-columns: 1fr; }
+}
+@media (max-width: 640px) {
+  .l-top { padding-bottom: 24px; }
+  .l-lead { font-size: 16.5px; }
+  button.gh { width: 100%; justify-content: center; min-height: 50px; }
+  .pr-comment { margin: 12px; }
+  .landing h2 { font-size: 22px; }
+}
+
+/* the small sign-in pages (preview access, invites) */
+.gate-card { max-width: 440px; margin: 10vh auto 0; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 28px; }
+.gate-card h1 { font-size: 24px; }
+button.gh-plain { background: #13233a; padding: 11px 18px; font-weight: 600; width: 100%; min-height: 46px; }
