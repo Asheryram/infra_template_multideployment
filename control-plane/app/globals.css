@@ -9,7 +9,7 @@ table { width: 100%; border-collapse: collapse; font-size: 14px; } th, td { text
 th { color: var(--muted); font-weight: 600; }
 code, pre { font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }
 pre { background: #0f1115; color: #e8eaf0; padding: 12px 14px; border-radius: 8px; overflow-x: auto; white-space: pre-wrap; word-break: break-all; }
-form.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: end; margin-top: 12px; }
+form.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; margin-top: 12px; }
 label { display: grid; gap: 3px; font-size: 13px; color: var(--muted); }
 input, select { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; min-width: 150px; color: var(--ink); background: #fff; }
 button { font: inherit; padding: 7px 14px; border: 0; border-radius: 6px; background: var(--accent); color: #fff; cursor: pointer; }
@@ -40,6 +40,13 @@ button.danger-solid { background: var(--bad); }
 code.wrap { word-break: break-all; }
 section > table + table { margin-top: 16px; }
 
+label.check { display: flex; align-items: center; gap: 6px; color: var(--ink); font-size: 14px; padding-bottom: 6px; }
+label.check input { min-width: 0; width: auto; }
+button.small { padding: 4px 10px; font-size: 13px; }
+pre.log { max-height: 60vh; overflow: auto; white-space: pre-wrap; }
+.pill { background: #eef0f4; color: var(--muted); }
+p.notice { margin: 0 0 12px; }
+
 /* ── phones ──────────────────────────────────────────────────────────────── */
 @media (max-width: 640px) {
   main { padding: 16px 14px 48px; }
@@ -50,6 +57,9 @@ section > table + table { margin-top: 16px; }
   button.quiet { min-height: 0; padding: 6px 0; }
   form.row { flex-direction: column; align-items: stretch; }
   form.row label, form.row input, form.row select, form.row button { width: 100%; min-width: 0; }
+  form.row label.check { width: auto; }
+  label.check input { min-height: 0; width: 20px; height: 20px; }
+  button.small { min-height: 36px; }
   label { font-size: 14px; }
 
   header.top { gap: 10px; }

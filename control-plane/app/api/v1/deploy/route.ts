@@ -39,9 +39,10 @@ export async function POST(req: Request) {
   }
   const branch = body.branch || who.ref.replace(/^refs\/heads\//, "");
   const [job] = await q<{ id: string }>(
-    `INSERT INTO jobs (project_id, server_id, action, env, tag, branch, commit_sha, bundle)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-    [p.id, p.server_id, body.action, body.env, body.tag ?? "", branch, body.commit || who.sha, body.action === "deploy" ? body.bundle : null]);
+    `INSERT INTO jobs (project_id, server_id, action, env, tag, branch, commit_sha, bundle, requested_by)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+    [p.id, p.server_id, body.action, body.env, body.tag ?? "", branch, body.commit || who.sha, body.action === "deploy" ? body.bundle : null,
+     `repo:${who.repository}`]);
   await audit(`repo:${who.repository}`, `deploy:${body.action}`, `${p.app}/${body.env} tag=${body.tag ?? ""} job=${job.id} actor=${who.actor}`, p.org_id);
   return json(202, { job: job.id });
 }

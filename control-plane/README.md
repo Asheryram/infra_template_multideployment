@@ -52,3 +52,33 @@ working and its repos can't deploy.
 3. In the app repo: Actions **variables** `INFRA_CONTROL_PLANE=https://<your-domain>` and `INFRA_PROJECT_ID=<id>`,
    and call `Asheryram/infra_template_multideployment/.github/workflows/deploy-saas.yml@saas` where the workflow
    used `deploy-webhook.yml` (same inputs, no secrets).
+
+## Variables and secrets
+
+Project page → **Variables and secrets**. Each variable belongs to one environment: Previews, develop, staging,
+Production or All environments. These are the same files the server's own CLI uses (`/etc/infra/secrets/<app>/<scope>.env`),
+so precedence is unchanged: repo `.infradeploy/env/` files, then All environments, then the environment's own value.
+Previews never receive All-environments values unless the server sets `PREVIEW_COMMON_SECRETS=true`.
+
+| | Plain variable | Secret |
+|---|---|---|
+| Stored in the control plane | as is | **encrypted in the browser** to the project's server |
+| Visible in the dashboard | yes, to members | never, to anyone (re-enter to change) |
+| Readable by the control plane, its database or its operators | yes | **no** |
+
+How secrets stay end-to-end encrypted:
+
+1. On first start the agent makes an RSA-3072 key pair (`/etc/infra/agent-enc.pem`, root-only) and publishes the
+   public half (`POST /api/v1/agent/key`).
+2. The browser seals each value with WebCrypto: a fresh AES-256-GCM key encrypts it, RSA-OAEP-SHA256 wraps that key.
+   The project, scope and name are the GCM associated data, so a sealed value copied to another variable or project
+   won't open.
+3. The control plane stores only the ciphertext. When something changes it queues one `sync-vars` job; the agent gets
+   the current set when it claims it, decrypts on the server and rewrites its managed env files (files edited by hand
+   on the server are left alone and reported).
+4. **Redeploy** an environment to apply the change (same image, new variables).
+
+Who can change what: maintainers manage Previews/develop/staging; only admins change Production and All environments.
+Operators redeploy non-prod; redeploying prod needs maintainer. Every change is in the organization's Activity log
+(names only, never values). If a server is reinstalled it gets a new key: secrets sealed to the old one are flagged
+"re-enter" on the project page.

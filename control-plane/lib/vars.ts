@@ -1,0 +1,145 @@
+// Environment variables and secrets of a project.
+//
+// Scopes are the files the server already understands (scripts/lib/common.sh runtime_var_files), lowest precedence
+// first: common → <class> → <class>.<service>. Values set in a narrower scope win.
+//
+// Who may change what: maintainers manage preview/develop/staging; only admins touch `prod` and `common` (common
+// reaches prod too). Secrets arrive already sealed by the browser to the server's public key: this module checks
+// their shape and which key they were sealed to, and can never read them.
+import { createHash, createPublicKey } from "node:crypto";
+import { pool, q } from "./db";
+import { Denied, atLeast, type Org, type Role } from "./orgs";
+
+export const VAR_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+export const SCOPE = /^(common|preview|develop|staging|prod)(\.[a-z0-9]([a-z0-9-]{0,28}[a-z0-9])?)?$/;
+export const SEALED = /^v1\.[A-Za-z0-9+/]+={0,2}\.[A-Za-z0-9+/]{16}\.[A-Za-z0-9+/]+={0,2}$/;
+// Names the platform sets itself; a variable can't replace them.
+const RESERVED = new Set(["PORT", "PUBLIC_URL", "INFRA_DOMAIN", "IMAGE_TAG", "GIT_BRANCH", "GIT_COMMIT"]);
+
+export const scopeClass = (scope: string) => scope.split(".")[0];
+/** The role needed to change variables in a scope. */
+export const roleForScope = (scope: string): Role => (["prod", "common"].includes(scopeClass(scope)) ? "admin" : "maintainer");
+
+export type Project = { id: string; app: string; repo: string; prod_branch: string; server_id: string; server: string;
+  enc_pubkey: string | null; enc_key_id: string | null; vars_version: number; vars_applied: number };
+
+export async function projectIn(org: Org, projectId: string): Promise<Project> {
+  if (!/^[0-9a-f-]{36}$/.test(projectId)) throw new Denied(404, "no such project");
+  const [p] = await q<Project>(
+    `SELECT p.id, p.app, p.repo, p.prod_branch, p.server_id, s.name AS server, s.enc_pubkey, s.enc_key_id, p.vars_version, p.vars_applied
+       FROM projects p JOIN servers s ON s.id = p.server_id WHERE p.id = $1 AND p.org_id = $2`, [projectId, org.id]);
+  if (!p) throw new Denied(404, "no such project");
+  return p;
+}
+
+export async function listVars(projectId: string) {
+  return q<{ scope: string; name: string; secret: boolean; value: string | null; key_id: string | null; updated_by: string | null; updated_at: Date }>(
+    `SELECT v.scope, v.name, v.secret, CASE WHEN v.secret THEN NULL ELSE v.value END AS value, v.key_id,
+            u.login AS updated_by, v.updated_at
+       FROM project_vars v LEFT JOIN users u ON u.id = v.updated_by
+      WHERE v.project_id = $1 ORDER BY array_position(ARRAY['common','preview','develop','staging','prod'], split_part(v.scope, '.', 1)), v.scope, v.name`,
+    [projectId]);
+}
+
+function check(org: Org, scope: string, name: string) {
+  if (!SCOPE.test(scope)) throw new Denied(403, "scope: common, preview, develop, staging or prod, optionally .<service>");
+  if (!VAR_NAME.test(name)) throw new Denied(403, "name: letters, digits and _, not starting with a digit");
+  if (RESERVED.has(name)) throw new Denied(403, `${name} is set by the platform`);
+  const need = roleForScope(scope);
+  if (!atLeast(org.role, need)) throw new Denied(403, `changing ${scopeClass(scope)} variables needs the ${need} role`);
+}
+
+/** env_file safety: the agent writes values single-quoted (taken literally); a value with a single quote is written
+ *  double-quoted instead, where "$" would be expanded, so the two can't be combined. */
+export function plainValueProblem(v: string) {
+  if (v.length > 8192) return "value: at most 8192 characters";
+  if (/[\n\r\0]/.test(v)) return "value: one line only (no line breaks)";
+  if (v.includes("'") && v.includes("$")) return "value: can't contain both ' and $";
+  return null;
+}
+
+/** Store one change and queue delivery to the server, in one transaction. */
+async function write(projectId: string, apply: (c: import("pg").PoolClient) => Promise<void>, requestedBy: string) {
+  const c = await pool.connect();
+  try {
+    await c.query("BEGIN");
+    await apply(c);
+    const { rows: [p] } = await c.query<{ vars_version: number; server_id: string }>(
+      "UPDATE projects SET vars_version = vars_version + 1 WHERE id = $1 RETURNING vars_version, server_id", [projectId]);
+    // one waiting delivery is enough: it picks up the latest variables when the agent claims it
+    await c.query(`INSERT INTO jobs (project_id, server_id, action, env, requested_by)
+                   SELECT $1, $2, 'sync-vars', 'vars', $3
+                    WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE project_id = $1 AND action = 'sync-vars' AND status = 'queued')`,
+      [projectId, p.server_id, requestedBy]);
+    await c.query("COMMIT");
+  } catch (e) { await c.query("ROLLBACK"); throw e; } finally { c.release(); }
+}
+
+export async function setPlain(org: Org, p: Project, userId: string, login: string, scope: string, name: string, value: string) {
+  check(org, scope, name);
+  const bad = plainValueProblem(value);
+  if (bad) throw new Denied(403, bad);
+  await write(p.id, async (c) => {
+    await c.query(`INSERT INTO project_vars (project_id, scope, name, secret, value, sealed, key_id, updated_by, updated_at)
+                   VALUES ($1, $2, $3, false, $4, NULL, NULL, $5, now())
+                   ON CONFLICT (project_id, scope, name) DO UPDATE SET secret = false, value = $4, sealed = NULL, key_id = NULL,
+                     updated_by = $5, updated_at = now()`, [p.id, scope, name, value, userId]);
+    await c.query("INSERT INTO audit (actor, action, detail, org_id) VALUES ($1, 'var:set', $2, $3)",
+      [`user:${login}`, `${p.app} ${scope} ${name}`, org.id]);
+  }, `user:${login}`);
+}
+
+export async function setSecret(org: Org, p: Project, userId: string, login: string, scope: string, name: string, sealed: string, keyId: string) {
+  check(org, scope, name);
+  if (!p.enc_key_id) throw new Denied(403, `server ${p.server} hasn't published its encryption key yet: update its agent`);
+  if (keyId !== p.enc_key_id) throw new Denied(403, "the server's key changed while you were typing: reload the page and enter the value again");
+  if (!SEALED.test(sealed) || sealed.length > 16384) throw new Denied(403, "the encrypted value is malformed");
+  await write(p.id, async (c) => {
+    await c.query(`INSERT INTO project_vars (project_id, scope, name, secret, value, sealed, key_id, updated_by, updated_at)
+                   VALUES ($1, $2, $3, true, NULL, $4, $5, $6, now())
+                   ON CONFLICT (project_id, scope, name) DO UPDATE SET secret = true, value = NULL, sealed = $4, key_id = $5,
+                     updated_by = $6, updated_at = now()`, [p.id, scope, name, sealed, keyId, userId]);
+    await c.query("INSERT INTO audit (actor, action, detail, org_id) VALUES ($1, 'secret:set', $2, $3)",
+      [`user:${login}`, `${p.app} ${scope} ${name}`, org.id]);
+  }, `user:${login}`);
+}
+
+export async function deleteVar(org: Org, p: Project, login: string, scope: string, name: string) {
+  check(org, scope, name);
+  await write(p.id, async (c) => {
+    const r = await c.query("DELETE FROM project_vars WHERE project_id = $1 AND scope = $2 AND name = $3", [p.id, scope, name]);
+    if (!r.rowCount) throw new Denied(404, "no such variable");
+    await c.query("INSERT INTO audit (actor, action, detail, org_id) VALUES ($1, 'var:delete', $2, $3)",
+      [`user:${login}`, `${p.app} ${scope} ${name}`, org.id]);
+  }, `user:${login}`);
+}
+
+/** What a sync-vars job delivers: every variable of the project, secrets still sealed. */
+export async function varsPayload(projectId: string) {
+  const [p] = await q<{ vars_version: number }>("SELECT vars_version FROM projects WHERE id = $1", [projectId]);
+  const vars = await q<{ scope: string; name: string; secret: boolean; value: string | null; sealed: string | null; key_id: string | null }>(
+    "SELECT scope, name, secret, value, sealed, key_id FROM project_vars WHERE project_id = $1 ORDER BY scope, name", [projectId]);
+  return { version: p?.vars_version ?? 0, vars };
+}
+
+/** A server's RSA public key (PEM, SPKI): at least 3072 bits. Returns its id. */
+export function keyIdFor(pem: string) {
+  if (pem.length > 4096) throw new Error("key too large");
+  const k = createPublicKey({ key: pem, format: "pem" });
+  if (k.asymmetricKeyType !== "rsa") throw new Error("not an RSA key");
+  const bits = k.asymmetricKeyDetails?.modulusLength ?? 0;
+  if (bits < 3072) throw new Error("RSA key must be at least 3072 bits");
+  const der = k.export({ type: "spki", format: "der" });
+  return { id: createHash("sha256").update(der).digest("hex").slice(0, 16), pem: k.export({ type: "spki", format: "pem" }).toString() };
+}
+
+/** The environments that are up right now: last successful deploy/redeploy not followed by a destroy. */
+export async function liveEnvs(projectId: string) {
+  return q<{ env: string; url: string; tag: string; at: Date }>(
+    `SELECT env, url, tag, finished_at AS at FROM (
+       SELECT DISTINCT ON (env) env, action, url, tag, finished_at FROM jobs
+        WHERE project_id = $1 AND status = 'succeeded' AND action IN ('deploy', 'redeploy', 'destroy')
+        ORDER BY env, finished_at DESC) last
+      WHERE action <> 'destroy'
+      ORDER BY env = 'prod' DESC, env`, [projectId]);
+}

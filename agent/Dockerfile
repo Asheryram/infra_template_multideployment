@@ -3,7 +3,7 @@
 # It drives the host's Docker through the mounted socket, so host paths must be mounted at the SAME paths
 # (/etc/infra, /srv/deployments, /var/lib/infra, /var/log/infra): compose files written here are run by the host daemon.
 FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl gnupg jq openssl python3 gettext-base \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl gnupg jq openssl python3 python3-cryptography gettext-base \
  && install -m 0755 -d /etc/apt/keyrings \
  && curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc \
  && echo "deb [signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian bookworm stable" > /etc/apt/sources.list.d/docker.list \

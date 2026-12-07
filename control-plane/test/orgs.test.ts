@@ -10,6 +10,7 @@ const skip = !PG && "set E2E_PG to run the organization tests";
 let orgs: typeof import("../lib/orgs.ts");
 let db: typeof import("../lib/db.ts");
 let admin: typeof import("../lib/admin.ts");
+let vars: typeof import("../lib/vars.ts");
 const sql = (n: string) => fs.readFileSync(new URL(`../migrations/${n}`, import.meta.url), "utf8");
 
 before(async () => {
@@ -29,10 +30,12 @@ before(async () => {
   await c.query("INSERT INTO projects (owner_id, server_id, app, repo) VALUES (1, $1, 'shop', 'a/shop')", [s.id]);
   await c.query(sql("002_organizations.sql"));
   await c.query(sql("003_platform_admin.sql"));
+  await c.query(sql("004_variables.sql"));
   await c.end();
   db = await import("../lib/db.ts");
   orgs = await import("../lib/orgs.ts");
   admin = await import("../lib/admin.ts");
+  vars = await import("../lib/vars.ts");
 });
 after(async () => { if (!skip) await db.pool.end(); });
 
@@ -248,4 +251,104 @@ test("renaming keeps the URL and is audited", { skip }, async () => {
   assert.equal(got.name, "New Name");
   assert.equal(await code(admin.adminRenameOrg(a, o.id, "x")), 403);
   assert.equal(await code(admin.adminRenameOrg(a, "not-a-uuid", "Fine")), 404);
+});
+
+// ── variables and secrets ───────────────────────────────────────────────────────────────────────────────────────────
+import { generateKeyPairSync } from "node:crypto";
+
+async function projectWithServer(role: "maintainer" | "admin" | "operator") {
+  const owner = await user(`vo-${nextGh}`), member = await user(`vm-${nextGh}`);
+  const o = await createOrg(owner, `Vars ${nextGh}`);
+  await db.q("INSERT INTO memberships (org_id, user_id, role) VALUES ($1, $2, $3)", [o.id, member, role]);
+  const { publicKey } = generateKeyPairSync("rsa", { modulusLength: 3072 });
+  const k = vars.keyIdFor(publicKey.export({ type: "spki", format: "pem" }).toString());
+  const [s] = await db.q<{ id: string }>("INSERT INTO servers (org_id, name, enc_pubkey, enc_key_id) VALUES ($1, 'box', $2, $3) RETURNING id", [o.id, k.pem, k.id]);
+  const [p] = await db.q<{ id: string }>("INSERT INTO projects (org_id, server_id, app, repo) VALUES ($1, $2, 'shop', 'a/shop') RETURNING id", [o.id, s.id]);
+  const org = await orgs.orgFor(member, o.slug);
+  return { org, member, p: await vars.projectIn(org, p.id), keyId: k.id };
+}
+const SEALED = "v1.QUJD.AAAAAAAAAAAAAAAA.REVG";
+
+test("maintainers manage preview/staging variables, only admins touch prod and common", { skip }, async () => {
+  const m = await projectWithServer("maintainer");
+  await vars.setPlain(m.org, m.p, m.member, "m", "preview", "LOG_LEVEL", "debug");
+  await vars.setPlain(m.org, m.p, m.member, "m", "staging.api", "LOG_LEVEL", "info");
+  assert.equal(await code(vars.setPlain(m.org, m.p, m.member, "m", "prod", "LOG_LEVEL", "warn")), 403);
+  assert.equal(await code(vars.setPlain(m.org, m.p, m.member, "m", "common", "X", "1")), 403);
+  assert.equal(await code(vars.setSecret(m.org, m.p, m.member, "m", "prod", "KEY", SEALED, m.keyId)), 403);
+  const a = await projectWithServer("admin");
+  await vars.setSecret(a.org, a.p, a.member, "a", "prod", "STRIPE_KEY", SEALED, a.keyId);
+  const op = await projectWithServer("operator");
+  assert.equal(await code(vars.setPlain(op.org, op.p, op.member, "o", "preview", "X", "1")), 403);
+});
+
+test("bad names, scopes, values and platform-owned names are refused", { skip }, async () => {
+  const a = await projectWithServer("admin");
+  const set = (scope: string, name: string, v: string) => code(vars.setPlain(a.org, a.p, a.member, "a", scope, name, v));
+  assert.equal(await set("preview", "1BAD", "x"), 403);
+  assert.equal(await set("preview", "PORT", "1"), 403);                 // set by the platform
+  assert.equal(await set("../etc", "X", "x"), 403);
+  assert.equal(await set("qa", "X", "x"), 403);
+  assert.equal(await set("preview", "X", "two\nlines"), 403);
+  assert.equal(await set("preview", "X", "it's $5"), 403);              // can't be written literally
+  assert.equal(await set("preview", "X", "it's fine"), 200);
+  assert.equal(await set("preview", "Y", "$HOME stays literal"), 200);
+});
+
+test("secrets must be sealed to the server's current key and well-formed", { skip }, async () => {
+  const a = await projectWithServer("admin");
+  assert.equal(await code(vars.setSecret(a.org, a.p, a.member, "a", "prod", "K", SEALED, "0000000000000000")), 403);
+  assert.equal(await code(vars.setSecret(a.org, a.p, a.member, "a", "prod", "K", "plaintext-password", a.keyId)), 403);
+  await vars.setSecret(a.org, a.p, a.member, "a", "prod", "K", SEALED, a.keyId);
+  const [row] = await vars.listVars(a.p.id);
+  assert.equal(row.secret, true);
+  assert.equal(row.value, null);                                         // the list never carries secret material
+  assert.equal((row as Record<string, unknown>).sealed, undefined);
+});
+
+test("changes bump the version and queue exactly one delivery with the latest values", { skip }, async () => {
+  const a = await projectWithServer("admin");
+  await vars.setPlain(a.org, a.p, a.member, "a", "preview", "A", "1");
+  await vars.setPlain(a.org, a.p, a.member, "a", "preview", "B", "2");
+  await vars.deleteVar(a.org, a.p, "a", "preview", "A");
+  const queued = await db.q("SELECT 1 FROM jobs WHERE project_id = $1 AND action = 'sync-vars' AND status = 'queued'", [a.p.id]);
+  assert.equal(queued.length, 1);
+  const payload = await vars.varsPayload(a.p.id);
+  assert.equal(payload.version, 3);
+  assert.deepEqual(payload.vars.map((v) => v.name), ["B"]);
+  assert.equal(await code(vars.deleteVar(a.org, a.p, "a", "preview", "A")), 404);
+  const log = await db.q<{ action: string }>("SELECT action FROM audit WHERE org_id = $1 AND action LIKE 'var:%'", [a.org.id]);
+  assert.equal(log.length, 3);
+});
+
+test("the agent's delivery report marks the version applied", { skip }, async () => {
+  const a = await projectWithServer("admin");
+  const jobsLib = await import("../lib/jobs.ts");
+  await vars.setPlain(a.org, a.p, a.member, "a", "preview", "A", "1");
+  const job = await jobsLib.claimJob(a.p.server_id);
+  assert.equal(job.action, "sync-vars");
+  assert.equal(job.vars.vars[0].name, "A");
+  await vars.setPlain(a.org, a.p, a.member, "a", "preview", "B", "2");   // changed again while delivering
+  await jobsLib.reportJob(a.p.server_id, job.id, { status: "succeeded", output: "ok" });
+  const p = await vars.projectIn(a.org, a.p.id);
+  assert.equal(p.vars_applied, 1);
+  assert.equal(p.vars_version, 2);                                       // still pending: a new delivery is queued
+  assert.equal((await db.q("SELECT 1 FROM jobs WHERE project_id = $1 AND status = 'queued'", [a.p.id])).length, 1);
+});
+
+test("server keys must be RSA of at least 3072 bits", { skip }, async () => {
+  const small = generateKeyPairSync("rsa", { modulusLength: 2048 }).publicKey.export({ type: "spki", format: "pem" }).toString();
+  const ec = generateKeyPairSync("ec", { namedCurve: "P-256" }).publicKey.export({ type: "spki", format: "pem" }).toString();
+  assert.throws(() => vars.keyIdFor(small), /3072/);
+  assert.throws(() => vars.keyIdFor(ec), /RSA/);
+  assert.throws(() => vars.keyIdFor("garbage"));
+});
+
+test("live environments: deployed and not destroyed since", { skip }, async () => {
+  const a = await projectWithServer("admin");
+  const add = (action: string, env: string, mins: number) => db.q(
+    `INSERT INTO jobs (project_id, server_id, action, env, status, url, finished_at) VALUES ($1, $2, $3, $4, 'succeeded', 'https://x', now() - ($5 || ' minutes')::interval)`,
+    [a.p.id, a.p.server_id, action, env, String(mins)]);
+  await add("deploy", "prod", 30); await add("deploy", "pr-1", 20); await add("destroy", "pr-1", 10); await add("deploy", "pr-2", 5);
+  assert.deepEqual((await vars.liveEnvs(a.p.id)).map((e) => e.env), ["prod", "pr-2"]);
 });

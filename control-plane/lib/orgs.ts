@@ -13,7 +13,7 @@ export const atLeast = (have: Role, need: Role) => rank(have) >= rank(need);
 
 /** What each role may do in the dashboard. Servers run code on real machines, so they are admin business. */
 export const CAN = {
-  view: "viewer", manageProjects: "maintainer", manageServers: "admin", manageMembers: "admin",
+  view: "viewer", redeploy: "operator", manageProjects: "maintainer", manageServers: "admin", manageMembers: "admin",
 } as const satisfies Record<string, Role>;
 
 export class Denied extends Error { constructor(public status: 403 | 404, msg: string) { super(msg); } }

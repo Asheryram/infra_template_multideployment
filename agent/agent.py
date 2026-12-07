@@ -8,15 +8,24 @@ Environment:
   INFRA_AGENT_KEY_FILE  where the permanent key is kept (default /etc/infra/agent.key, mode 600)
   INFRA_CLI             the infra CLI (default /opt/infra/bin/infra)
   INFRA_STATE_DIR       scratch space for job bundles (default /var/lib/infra)
+  INFRA_AGENT_ENC_KEY_FILE  this server's private key for secrets (default /etc/infra/agent-enc.pem, mode 600)
+
+Secrets: on first start the agent makes an RSA-3072 key pair and publishes the public half. The dashboard encrypts
+each secret in the browser to that key, so only this server can read it; the control plane stores ciphertext.
 """
 import base64, io, json, os, re, shutil, subprocess, sys, tarfile, time, urllib.error, urllib.request
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 CP = os.environ.get("INFRA_CONTROL_PLANE", "").rstrip("/")
 KEY_FILE = os.environ.get("INFRA_AGENT_KEY_FILE", "/etc/infra/agent.key")
 CLI = os.environ.get("INFRA_CLI", "/opt/infra/bin/infra")
 STATE = os.environ.get("INFRA_STATE_DIR", "/var/lib/infra")
 DEPLOY_ROOT = os.environ.get("DEPLOY_ROOT", "/srv/deployments")
+ENC_KEY_FILE = os.environ.get("INFRA_AGENT_ENC_KEY_FILE", "/etc/infra/agent-enc.pem")
+INFRA_ENV = os.environ.get("INFRA_ENV_FILE", "/etc/infra/infra.env")
+MANAGED = "# Managed by the control plane (dashboard → project → Variables). Edits here are overwritten.\n"
+SCOPE = re.compile(r"^(common|preview|develop|staging|prod)(\.[a-z0-9]([a-z0-9-]{0,28}[a-z0-9])?)?$")
+VAR_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 # Deploy output leaves this server, so credentials are blanked BEFORE it is sent: connection-string passwords and the
 # values of *SECRET / *TOKEN / *PASSWORD / *KEY variables. The control plane never stores them.
@@ -100,6 +109,131 @@ def extract_bundle(b64, job_id):
     return d
 
 
+def enc_key():
+    """This server's private key for secrets: loaded, or made once and kept root-only."""
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    if os.path.isfile(ENC_KEY_FILE):
+        with open(ENC_KEY_FILE, "rb") as f:
+            return serialization.load_pem_private_key(f.read(), None)
+    k = rsa.generate_private_key(public_exponent=65537, key_size=3072)
+    pem = k.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    os.makedirs(os.path.dirname(ENC_KEY_FILE), exist_ok=True)
+    tmp = ENC_KEY_FILE + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(pem)
+    os.replace(tmp, ENC_KEY_FILE)
+    log(f"made this server's encryption key ({ENC_KEY_FILE})")
+    return k
+
+
+def public_pem(priv):
+    from cryptography.hazmat.primitives import serialization
+    return priv.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode()
+
+
+def open_sealed(priv, sealed, aad):
+    """v1.<RSA-OAEP-SHA256 wrapped AES key>.<12-byte IV>.<AES-256-GCM ciphertext+tag>, all base64. The AAD binds the
+    value to one project, scope and name: a sealed value moved to another variable fails to open."""
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import padding
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    v, wk, iv, ct = sealed.split(".")
+    if v != "v1":
+        raise ValueError("unknown format")
+    aes = priv.decrypt(base64.b64decode(wk, validate=True),
+                       padding.OAEP(mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=None))
+    return AESGCM(aes).decrypt(base64.b64decode(iv, validate=True), base64.b64decode(ct, validate=True), aad.encode()).decode("utf-8")
+
+
+def infra_setting(name, default):
+    try:
+        with open(INFRA_ENV) as f:
+            for line in f:
+                k, _, v = line.strip().partition("=")
+                if k == name:
+                    return v.strip().strip("'\"") or default
+    except OSError:
+        pass
+    return default
+
+
+def env_line(name, value):
+    """One line for a Docker Compose env file. Single quotes keep the value literal ($ is not expanded)."""
+    if any(c in value for c in "\n\r\0"):
+        raise ValueError("line breaks are not allowed")
+    if "'" not in value:
+        return f"{name}='{value}'"
+    if "$" in value:
+        raise ValueError("a value can't contain both ' and $")
+    return name + '="' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def write_vars(job, priv, key_id):
+    """Make the server's variable files match the dashboard: one managed file per scope, the same files
+    `infra secrets edit` uses. Hand-made files are never overwritten or removed. Returns (ok, report)."""
+    app, payload = job["app"], job.get("vars") or {}
+    if not NAME.match(app):
+        raise ValueError("bad app")
+    root = infra_setting("SECRETS_ROOT", "/etc/infra/secrets")
+    etc = os.path.dirname(INFRA_ENV)
+    gid = os.stat(etc).st_gid
+    try:
+        gid = os.stat(os.path.join(etc, "platform.secrets.env")).st_gid    # the deploy user's group
+    except OSError:
+        pass
+    by_scope, problems, secrets = {}, [], {}
+    for v in payload.get("vars", []):
+        scope, name = v.get("scope", ""), v.get("name", "")
+        if not (SCOPE.match(scope) and VAR_NAME.match(name)):
+            problems.append(f"skipped a variable with a bad scope or name ({scope!r} {name!r})")
+            continue
+        try:
+            if v.get("secret"):
+                if v.get("key_id") != key_id:
+                    raise ValueError("it was encrypted for an earlier key of this server: enter it again in the dashboard")
+                value = open_sealed(priv, v.get("sealed") or "", f"{job['project_id']}/{scope}/{name}")
+                secrets[scope] = secrets.get(scope, 0) + 1
+            else:
+                value = v.get("value") or ""
+            by_scope.setdefault(scope, []).append(env_line(name, value))
+        except Exception as e:
+            problems.append(f"{scope} {name}: not written ({e.__class__.__name__ if not str(e) else e})")
+    d = os.path.join(root, app)
+    for path in (root, d):
+        os.makedirs(path, exist_ok=True)
+        os.chown(path, 0, gid)
+        os.chmod(path, 0o2770)
+    report = []
+    for scope, lines in sorted(by_scope.items()):
+        path = os.path.join(d, f"{scope}.env")
+        if os.path.exists(path):
+            with open(path) as f:
+                if f.read(len(MANAGED)) != MANAGED:
+                    problems.append(f"{scope}.env was made by hand on the server; not touched (move its variables to the dashboard, then delete it)")
+                    continue
+        tmp = path + ".tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o660)
+        with os.fdopen(fd, "w") as f:
+            f.write(MANAGED + "\n".join(lines) + "\n")
+        os.chown(tmp, 0, gid)
+        os.chmod(tmp, 0o660)
+        os.replace(tmp, path)
+        n = secrets.get(scope, 0)
+        report.append(f"{scope}.env: {len(lines)} variable(s){f', {n} secret' if n else ''}")
+    for f in sorted(os.listdir(d)):
+        scope = f[:-4]
+        if f.endswith(".env") and scope not in by_scope:
+            path = os.path.join(d, f)
+            with open(path) as fh:
+                if fh.read(len(MANAGED)) == MANAGED:
+                    os.remove(path)
+                    report.append(f"{f}: removed (no variables left)")
+    report.append(f"variables version {payload.get('version')} written to {d}. Redeploy an environment to apply them.")
+    return not problems, "\n".join(report + [f"PROBLEM: {p}" for p in problems])
+
+
 def command_for(job):
     """→ (argv, workdir) or raises ValueError. Never builds a shell string."""
     app, env, action = job["app"], job["env"], job["action"]
@@ -117,6 +251,8 @@ def command_for(job):
         if not env.startswith("pr-"):
             raise ValueError("only previews are destroyed this way")
         return ["destroy", "--app", app, "--env", env], None
+    if action == "redeploy":                     # same image, current variables and config
+        return ["redeploy", app, env], None
     raise ValueError("unknown action")
 
 
@@ -131,11 +267,36 @@ def read_meta(app, env):
     return meta
 
 
-def run(job, key):
+class _Done(Exception):
+    def __init__(self, result):
+        self.result = result
+
+
+def setup_encryption(key):
+    """→ (private key, key id) once the control plane has the public half, else None (secrets then can't be delivered)."""
+    try:
+        priv = enc_key()
+        _, r = call("POST", "/api/v1/agent/key", {"pem": public_pem(priv)}, key)
+        log(f"encryption key {r['key_id']} published")
+        return priv, r["key_id"]
+    except ImportError:
+        log("python3-cryptography is missing from this image: secrets can't be delivered (rebuild the agent image)")
+    except Exception as e:
+        log(f"could not publish the encryption key ({e}); will retry")
+    return None
+
+
+def run(job, key, enc=None):
     jid = job["id"]
     log(f"job {jid}: {job['action']} {job['app']}/{job['env']}")
     workdir = None
     try:
+        if job["action"] == "sync-vars":
+            if not enc:
+                raise ValueError("this server has no encryption key (see the agent log)")
+            ok, report = write_vars(job, enc[0], enc[1])
+            result = {"status": "succeeded" if ok else "failed", "output": redact(report)}
+            raise _Done(result)
         argv, workdir = command_for(job)
         out, last = [], 0.0
         p = subprocess.Popen([CLI, *argv], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
@@ -149,9 +310,11 @@ def run(job, key):
                 except Exception:
                     pass
         ok = p.wait(timeout=1800) == 0
-        meta = read_meta(job["app"], job["env"]) if ok and job["action"] == "deploy" else {}
+        meta = read_meta(job["app"], job["env"]) if ok and job["action"] in ("deploy", "redeploy") else {}
         result = {"status": "succeeded" if ok else "failed", "output": "".join(out)[-20000:],
                   "url": meta.get("URL", ""), "urls": meta.get("URLS", "")}
+    except _Done as d:
+        result = d.result
     except Exception as e:                        # a refused or broken job is a failed job, never a crashed agent
         result = {"status": "failed", "output": f"[agent] refused to run this job: {e}"}
     finally:
@@ -170,14 +333,17 @@ def main():
     if not CP.startswith("https://") and not os.environ.get("INFRA_ALLOW_HTTP"):
         sys.exit("INFRA_CONTROL_PLANE must be an https:// URL")
     key = agent_key()
+    enc = setup_encryption(key)
     log(f"agent {VERSION} polling {CP}")
     backoff = 1
     while True:
         try:
+            if enc is None:
+                enc = setup_encryption(key)
             status, r = call("POST", "/api/v1/agent/jobs/next", {}, key, timeout=70)
             backoff = 1
             if status == 200 and r and r.get("job"):
-                run(r["job"], key)
+                run(r["job"], key, enc)
         except urllib.error.HTTPError as e:
             if e.code == 401:
                 sys.exit("the control plane no longer accepts this agent's key (server removed or re-enrolled)")

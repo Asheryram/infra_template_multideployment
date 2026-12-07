@@ -3,7 +3,8 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { currentUser } from "@/auth";
 import { audit, q } from "@/lib/db";
-import { CAN, Denied, addMemberByLogin, createInvite, orgFor, removeMember, setRole, type Role } from "@/lib/orgs";
+import { CAN, Denied, addMemberByLogin, atLeast, createInvite, orgFor, removeMember, setRole, type Role } from "@/lib/orgs";
+import { deleteVar, liveEnvs, projectIn, setPlain, setSecret } from "@/lib/vars";
 import { NAME, REPO } from "@/lib/rules";
 import { newToken, sha256 } from "@/lib/secrets";
 
@@ -139,4 +140,69 @@ export async function remove(_: Result, f: FormData): Promise<Result> {
   });
   if (left) redirect("/dashboard");
   return r;
+}
+
+// ── project: variables, secrets, environments ───────────────────────────────────────────────────────────────────
+// Secrets arrive sealed by the browser (lib/client/seal.ts): this code never sees a secret value.
+
+async function projectFor(u: { id: string }, f: FormData) {
+  const o = await orgFor(u.id, field(f, "org"));
+  return { o, p: await projectIn(o, field(f, "project")) };
+}
+
+export async function saveVariable(_: Result, f: FormData): Promise<Result> {
+  const u = await me();
+  return guarded(async () => {
+    const { o, p } = await projectFor(u, f);
+    const service = field(f, "service"), scope = field(f, "env") + (service ? `.${service}` : "");
+    const name = field(f, "name");
+    if (field(f, "secret") === "1") await setSecret(o, p, u.id, u.login, scope, name, field(f, "sealed"), field(f, "key_id"));
+    else await setPlain(o, p, u.id, u.login, scope, name, String(f.get("value") ?? ""));
+    revalidatePath(`/o/${o.slug}/projects/${p.id}`);
+    return { ok: true, message: `${name} saved for ${scope}. It reaches the server in a few seconds; redeploy to apply it.` };
+  });
+}
+
+export async function removeVariable(_: Result, f: FormData): Promise<Result> {
+  const u = await me();
+  return guarded(async () => {
+    const { o, p } = await projectFor(u, f);
+    await deleteVar(o, p, u.login, field(f, "scope"), field(f, "name"));
+    revalidatePath(`/o/${o.slug}/projects/${p.id}`);
+    return { ok: true };
+  });
+}
+
+/** Re-apply an environment with the current variables (same image). Operators may; prod needs maintainer. */
+export async function redeployEnv(_: Result, f: FormData): Promise<Result> {
+  const u = await me();
+  return guarded(async () => {
+    const { o, p } = await projectFor(u, f);
+    const env = field(f, "env");
+    if (!NAME.test(env)) return { error: "bad environment" };
+    if (!atLeast(o.role, env === "prod" ? "maintainer" : CAN.redeploy))
+      throw new Denied(403, env === "prod" ? "redeploying prod needs the maintainer role" : "redeploying needs the operator role");
+    const live = await liveEnvs(p.id);
+    if (!live.some((e) => e.env === env)) return { error: `${env} isn't running` };
+    const [j] = await q<{ id: string }>(
+      `INSERT INTO jobs (project_id, server_id, action, env, requested_by) VALUES ($1, $2, 'redeploy', $3, $4) RETURNING id`,
+      [p.id, p.server_id, env, `user:${u.login}`]);
+    await audit(`user:${u.login}`, "env:redeploy", `${p.app}/${env} job=${j.id}`, o.id);
+    redirect(`/o/${o.slug}/jobs/${j.id}`);
+  });
+}
+
+export async function destroyPreview(_: Result, f: FormData): Promise<Result> {
+  const u = await me();
+  return guarded(async () => {
+    const { o, p } = await projectFor(u, f);
+    const env = field(f, "env");
+    if (!/^pr-[0-9]{1,7}$/.test(env)) return { error: "only previews can be removed here" };
+    if (!atLeast(o.role, CAN.manageProjects)) throw new Denied(403, "removing a preview needs the maintainer role");
+    const [j] = await q<{ id: string }>(
+      `INSERT INTO jobs (project_id, server_id, action, env, requested_by) VALUES ($1, $2, 'destroy', $3, $4) RETURNING id`,
+      [p.id, p.server_id, env, `user:${u.login}`]);
+    await audit(`user:${u.login}`, "env:destroy", `${p.app}/${env} job=${j.id}`, o.id);
+    redirect(`/o/${o.slug}/jobs/${j.id}`);
+  });
 }

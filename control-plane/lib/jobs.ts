@@ -1,5 +1,6 @@
 import { pool, q } from "./db";
 import { sha256, sameHash } from "./secrets";
+import { varsPayload } from "./vars";
 
 export const STALE_MINUTES = 30;   // a job running longer than this with no report is failed (agent died mid-job)
 
@@ -29,13 +30,18 @@ export async function claimJob(serverId: string) {
   try {
     await c.query("BEGIN");
     const r = await c.query(
-      `SELECT j.id, j.action, j.env, j.tag, j.branch, j.commit_sha, j.bundle, p.app, p.repo
+      `SELECT j.id, j.project_id, j.action, j.env, j.tag, j.branch, j.commit_sha, j.bundle, p.app, p.repo
          FROM jobs j JOIN projects p ON p.id = j.project_id
         WHERE j.server_id = $1 AND j.status = 'queued'
         ORDER BY j.created_at LIMIT 1 FOR UPDATE OF j SKIP LOCKED`, [serverId]);
     const job = r.rows[0];
     if (job) await c.query("UPDATE jobs SET status = 'running', claimed_at = now(), bundle = NULL WHERE id = $1", [job.id]);
     await c.query("COMMIT");
+    if (job?.action === "sync-vars") {
+      // the project's variables as they are NOW (secrets still sealed to this server's key)
+      job.vars = await varsPayload(job.project_id);
+      await q("UPDATE jobs SET vars_version = $2 WHERE id = $1", [job.id, job.vars.version]);
+    }
     return job ?? null;
   } catch (e) {
     await c.query("ROLLBACK");
@@ -54,5 +60,10 @@ export async function reportJob(serverId: string, jobId: string, r: { status?: s
             finished_at = CASE WHEN $6 THEN now() ELSE finished_at END
       WHERE id = $1 AND server_id = $2 AND status = 'running' RETURNING id`,
     [jobId, serverId, r.output ?? "", r.url ?? null, r.urls ?? null, final, final ? r.status : "running"]);
+  if (rows.length === 1 && r.status === "succeeded") {
+    // the server now has this version of the project's variables on disk
+    await q(`UPDATE projects p SET vars_applied = GREATEST(p.vars_applied, j.vars_version)
+               FROM jobs j WHERE j.id = $1 AND j.action = 'sync-vars' AND j.vars_version IS NOT NULL AND p.id = j.project_id`, [jobId]);
+  }
   return rows.length === 1;
 }
