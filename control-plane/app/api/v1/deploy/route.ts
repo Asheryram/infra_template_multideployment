@@ -22,7 +22,7 @@ export async function POST(req: Request) {
   if (!UUID.test(body.project ?? "")) return json(400, { error: "project must be the project id from the dashboard" });
 
   const [p] = await q<Project & { id: string; server_id: string; org_id: string; suspended: boolean }>(
-    `SELECT p.id, p.server_id, p.app, p.repo, p.envs, p.prod_branch, p.org_id, o.suspended_at IS NOT NULL AS suspended
+    `SELECT p.id, p.server_id, p.app, p.repo, p.prod_branch, p.staging_branch, p.develop_branch, p.previews, p.org_id, o.suspended_at IS NOT NULL AS suspended
        FROM projects p JOIN organizations o ON o.id = p.org_id WHERE p.id = $1`, [body.project]);
   if (!p || p.repo.toLowerCase() !== who.repository.toLowerCase()) {
     await audit(`repo:${who.repository}`, "deploy:REJECTED", `project ${body.project} is not registered for this repo`);

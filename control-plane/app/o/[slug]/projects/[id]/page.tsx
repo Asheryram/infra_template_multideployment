@@ -9,12 +9,21 @@ import { listAgentTokens, listGroups, listGuestLinks, previewGroups } from "@/li
 import { DeleteVariable, Destroy, Redeploy, RemoveProject, VariableForm } from "./forms";
 import { AutoCreate, EnvDatabases, PreviewDataForm, Rebuild } from "./db-forms";
 import { AgentTokens, GuestLinks, MembersAccess } from "../../access-forms";
+import { EditTracking } from "../../forms";
 import { AddPanel, Badge, Card, List, OpenLink, Row, StatusBadge, Tabs, ago, what, who } from "../../../../ui";
 
 export const dynamic = "force-dynamic";
 
 const SCOPE_LABEL: Record<string, string> = { common: "All environments", preview: "Previews", develop: "develop", staging: "staging", prod: "Production" };
 const scopeLabel = (scope: string) => { const [c, s] = scope.split("."); return (SCOPE_LABEL[c] ?? `Pull request #${c.slice(3)} only`) + (s ? ` · ${s}` : ""); };
+/** What a project deploys, in one sentence. */
+const tracks = (p: { prod_branch: string; staging_branch: string; develop_branch: string; previews: boolean }) => {
+  const parts = [p.prod_branch && `production from ${p.prod_branch}`, p.staging_branch && `staging from ${p.staging_branch}`,
+    p.develop_branch && `develop from ${p.develop_branch}`, p.previews && "a preview for every pull request"].filter(Boolean) as string[];
+  if (!parts.length) return "Nothing is tracked.";
+  const s = parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts[0];
+  return s[0].toUpperCase() + s.slice(1) + ".";
+};
 const SRC: Record<string, string> = { empty: "empty databases", env: "a copy of", link: "a dump file from a link", url: "a copy of an external Postgres", upload: "an uploaded dump file" };
 
 export default async function ProjectPage({ params, searchParams }: {
@@ -36,14 +45,14 @@ export default async function ProjectPage({ params, searchParams }: {
       <div className="page-head">
         <Link href={`/o/${org.slug}`} className="back">← {org.name}</Link>
         <h1>{p.app}</h1>
-        <p><a href={`https://github.com/${p.repo}`}>{p.repo}</a> · {p.server} · production from <code>{p.prod_branch}</code></p>
+        <p><a href={`https://github.com/${p.repo}`}>{p.repo}</a> on {p.server}. {tracks(p)}</p>
       </div>
       <Tabs base={base} current={tab} tabs={[["environments", "Environments", envs.length], ["variables", "Variables", vars.length],
         ["databases", "Databases"], ["access", "Access"], ["activity", "Activity"], ["settings", "Settings"]]} />
 
       {tab === "environments" && (
         <Card title="Running now">
-          <List empty={<>Nothing running yet. Open a pull request or push to <code>{p.prod_branch}</code>.</>}>
+          <List empty={<>Nothing running yet. {p.previews ? "Open a pull request" : ""}{p.previews && p.prod_branch ? " or " : ""}{p.prod_branch ? <>push to <code>{p.prod_branch}</code></> : ""}.</>}>
             {envs.map((e) => (
               <Row key={e.env}
                 title={e.env}
@@ -61,10 +70,16 @@ export default async function ProjectPage({ params, searchParams }: {
       {tab === "access" && <AccessTab org={org} p={p} envs={envs} previews={previews} isAdmin={isAdmin} />}
       {tab === "activity" && <ActivityTab org={org} p={p} />}
       {tab === "settings" && (<>
+        <Card title="What deploys">
+          {isAdmin ? <EditTracking org={org.slug} project={p.id} t={p} />
+            : <><p>{tracks(p)}</p><p className="row-sub">Admins change this.</p></>}
+        </Card>
         <Card title="Connect the repository">
           <p className="row-sub">In <a href={`https://github.com/${p.repo}/settings/variables/actions`}>{p.repo} → Settings → Variables → Actions</a>,
             add these two repository <b>variables</b> (not secrets: GitHub proves the repo itself):</p>
           <pre>{`INFRA_CONTROL_PLANE=${process.env.PUBLIC_URL ?? ""}\nINFRA_PROJECT_ID=${p.id}`}</pre>
+          <p className="row-sub">The repo&apos;s workflow should run on pushes to every branch and start with the <code>plan-saas.yml</code> step:
+            Shiplet answers whether to deploy, and where, from the settings above.</p>
         </Card>
         {canEdit && <Card title="Remove project">
           <p className="row-sub">Stops deploys from {p.repo}. Environments already running on {p.server} keep running.</p>

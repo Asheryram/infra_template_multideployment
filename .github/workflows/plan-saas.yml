@@ -1,0 +1,48 @@
+# Reusable: ask the hosted control plane what this run should do, BEFORE building anything.
+# The project's dashboard decides (Settings → What deploys): which branch feeds production, staging and develop, and
+# whether pull requests get previews. Untracked branches answer deploy=false in seconds, so nothing is built for them.
+# Same two repository variables as deploy-saas.yml: INFRA_CONTROL_PLANE and INFRA_PROJECT_ID.
+name: plan-saas
+
+on:
+  workflow_call:
+    outputs:
+      deploy:
+        description: "'true' when this run should build and deploy"
+        value: ${{ jobs.plan.outputs.deploy }}
+      env-name:
+        description: "the environment to deploy (prod, staging, develop or pr-<n>)"
+        value: ${{ jobs.plan.outputs.env }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write          # the signed "this is <owner/repo> at <ref>" token
+    outputs:
+      deploy: ${{ steps.ask.outputs.deploy }}
+      env: ${{ steps.ask.outputs.env }}
+    steps:
+      - id: ask
+        env:
+          CP: ${{ vars.INFRA_CONTROL_PLANE }}
+          PROJECT: ${{ vars.INFRA_PROJECT_ID }}
+        run: |
+          set -euo pipefail
+          [[ $CP == https://* && -n $PROJECT ]] || { echo "::error::set the INFRA_CONTROL_PLANE and INFRA_PROJECT_ID repository variables"; exit 1; }
+          CP=${CP%/}
+          token=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$CP" | jq -r .value)
+          code=$(curl -sS -o plan.json -w '%{http_code}' -X POST "$CP/api/v1/plan" -H "Authorization: Bearer $token" \
+                   -H 'Content-Type: application/json' -d "$(jq -n --arg project "$PROJECT" '{project:$project}')")
+          [[ $code == 200 ]] || { echo "::error::the control plane refused (HTTP $code): $(cat plan.json)"; exit 1; }
+          if [[ $(jq -r .deploy plan.json) == true ]]; then
+            env=$(jq -r .env plan.json)
+            [[ $env =~ ^(prod|staging|develop|pr-[1-9][0-9]{0,6})$ ]] || { echo "::error::unexpected environment '$env'"; exit 1; }
+            echo "deploy=true" >> "$GITHUB_OUTPUT"; echo "env=$env" >> "$GITHUB_OUTPUT"
+            echo "### Deploying to \`$env\`" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+            reason=$(jq -r .reason plan.json)
+            echo "::notice::Not deploying: $reason (change this in the dashboard: project → Settings → What deploys)"
+            echo "### Skipped: $reason" >> "$GITHUB_STEP_SUMMARY"
+          fi

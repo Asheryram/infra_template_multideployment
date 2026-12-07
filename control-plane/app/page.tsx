@@ -6,6 +6,11 @@ export const metadata = {
   description: "Every pull request becomes a running app with its own database, on your server. Built for reviewing what coding agents ship.",
 };
 
+// Who runs this deployment and how to reach them (Vercel env: SITE_OPERATOR, SITE_CONTACT). Shown on the public page so
+// visitors, and the scanners that protect them, can see who is behind it.
+const OPERATOR = process.env.SITE_OPERATOR ?? "";
+const CONTACT = process.env.SITE_CONTACT ?? "";
+
 function SignIn({ label = "Sign in with GitHub" }: { label?: string }) {
   return (
     <form action={async () => { "use server"; await signIn("github", { redirectTo: "/dashboard" }); }}>
@@ -17,17 +22,18 @@ function SignIn({ label = "Sign in with GitHub" }: { label?: string }) {
   );
 }
 
-/** What a reviewer actually sees: the pull request comment, turning from deploying to ready. */
+/** Shiplet's own deploy card for a pull request, turning from deploying to ready. Deliberately in Shiplet's style,
+ *  not a copy of GitHub's interface: a look-alike of another site next to a sign-in button reads as phishing. */
 function PullRequest() {
   return (
     <figure className="pr" aria-label="Example: a pull request opened by a coding agent gets its own preview">
       <div className="pr-head">
-        <span className="pr-state">Open</span>
-        <b>Add saved carts for signed-in users</b> <span className="pr-num">#42</span>
-        <p>opened by <b>coding-agent</b> · 3 files changed</p>
+        <span className="pr-state">pr-42</span>
+        <b>Add saved carts for signed-in users</b>
+        <p>Pull request #42 by a coding agent, 3 files changed</p>
       </div>
       <div className="pr-comment">
-        <div className="pr-who"><span className="pr-avatar" aria-hidden="true" />github-actions <span>commented</span></div>
+        <div className="pr-who"><span className="pr-avatar" aria-hidden="true" />Shiplet <span>preview</span></div>
         <div className="pr-status">
           <span className="pending">Deploying preview: building image, creating database from your seed data…</span>
           <span className="ready">Preview ready: <code>shop</code></span>
@@ -99,6 +105,12 @@ export default async function Home() {
           list of who can do what, and records every action in your team&apos;s activity log.</p>
         <SignIn label="Sign in to your team" />
       </section>
+
+      <footer className="l-foot">
+        <p>Shiplet is a deployment dashboard{OPERATOR ? <> run by {OPERATOR}</> : null}. Sign-in goes through GitHub&apos;s own
+          page; Shiplet never sees your GitHub password and only reads your public profile (name and username).
+          {CONTACT ? <> Questions or a security report: <a href={`mailto:${CONTACT}`}>{CONTACT}</a>.</> : null}</p>
+      </footer>
     </div>
   );
 }

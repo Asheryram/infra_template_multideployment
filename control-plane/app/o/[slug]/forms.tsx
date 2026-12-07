@@ -1,6 +1,6 @@
 "use client";
-import { useActionState } from "react";
-import { addByLogin, addProject, addServer, changeRole, invite, reenrollServer, remove, type Result } from "./actions";
+import { useActionState, useState } from "react";
+import { addByLogin, addProject, addServer, changeRole, invite, reenrollServer, remove, saveTracking, type Result } from "./actions";
 
 const ROLE_HELP: Record<string, string> = {
   viewer: "viewer: sees deploys and previews", operator: "operator: + redeploys",
@@ -43,7 +43,7 @@ export function AddProject({ org, servers }: { org: string; servers: { id: strin
       <label>App (name in infra.yml)<input name="app" placeholder="shop" required /></label>
       <label>GitHub repo<input name="repo" placeholder="acme/shop" required /></label>
       <label>Server<select name="server">{servers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
-      <label>Production branch<input name="prod_branch" defaultValue="main" /></label>
+      <TrackingFields />
       <button disabled={pending || !servers.length}>Add project</button></form>
     {!servers.length && <p className="muted">Add a server first.</p>}
     <Message r={r} />
@@ -95,5 +95,43 @@ export function Remove({ org, user, label }: { org: string; user: string; label:
     <form action={action} className="inline" onSubmit={(e) => { if (!confirm(label === "Leave" ? "Leave this organization?" : "Remove this person from the organization?")) e.preventDefault(); }}><input type="hidden" name="org" value={org} /><input type="hidden" name="user" value={user} />
       <button className="quiet danger" disabled={pending}>{label}</button></form>
     {r?.error && <p className="error">{r.error}</p>}
+  </>);
+}
+
+/** What a project deploys: each long-lived environment follows one branch (or is off), and previews are on or off.
+ *  Every other branch is ignored. Used when adding a project and in its Settings. */
+export function TrackingFields({ t }: { t?: { prod_branch: string; staging_branch: string; develop_branch: string; previews: boolean } }) {
+  const init = t ?? { prod_branch: "main", staging_branch: "", develop_branch: "", previews: true };
+  const [on, setOn] = useState({ prod: !!init.prod_branch, staging: !!init.staging_branch, develop: !!init.develop_branch });
+  const rows: [keyof typeof on, string, string, string][] = [
+    ["prod", "Production", init.prod_branch || "main", "Every push to this branch deploys production."],
+    ["staging", "Staging", init.staging_branch || "staging", "A long-lived staging environment."],
+    ["develop", "Develop", init.develop_branch || "develop", "A long-lived development environment."],
+  ];
+  return (<fieldset className="pick tracking">
+    <legend>What deploys</legend>
+    {rows.map(([env, label, branch, hint]) => (
+      <div key={env} className="track-row">
+        <label className="check"><input type="checkbox" name={`${env}_on`} checked={on[env]} onChange={(e) => setOn({ ...on, [env]: e.target.checked })} /> {label}</label>
+        {on[env] ? <label className="track-branch">from branch<input name={`${env}_branch`} defaultValue={branch} required pattern="[A-Za-z0-9._/\-]{1,200}"
+            autoCapitalize="none" autoCorrect="off" spellCheck={false} /></label>
+          : <span className="hint">off</span>}
+        {on[env] && <span className="hint track-hint">{hint}</span>}
+      </div>))}
+    <div className="track-row">
+      <label className="check"><input type="checkbox" name="previews" defaultChecked={init.previews} /> Previews for pull requests</label>
+      <span className="hint track-hint">Each pull request gets its own environment, removed when it closes.</span>
+    </div>
+    <p className="hint">Pushes to any other branch are ignored: the workflow asks Shiplet first and skips without building.</p>
+  </fieldset>);
+}
+
+export function EditTracking({ org, project, t }: { org: string; project: string; t: { prod_branch: string; staging_branch: string; develop_branch: string; previews: boolean } }) {
+  const [r, action, pending] = useActionState(saveTracking, null);
+  return (<>
+    <form className="stack" action={action}><input type="hidden" name="org" value={org} /><input type="hidden" name="project" value={project} />
+      <TrackingFields t={t} />
+      <button className="small" disabled={pending}>{pending ? "Saving…" : "Save"}</button></form>
+    <Message r={r} />
   </>);
 }

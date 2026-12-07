@@ -37,6 +37,7 @@ before(async () => {
   await c.query(sql("008_members_only_previews.sql"));
   await c.query(sql("009_multi_env_access.sql"));
   await c.query(sql("010_pr_variables.sql"));
+  await c.query(sql("011_tracked_branches.sql"));
   await c.end();
   db = await import("../lib/db.ts");
   orgs = await import("../lib/orgs.ts");

@@ -8,7 +8,7 @@ import { deleteVar, liveEnvs, projectIn, setPlain, setSecret } from "@/lib/vars"
 import { createAgentToken, createGroup, createGuestLink, deleteGroup, revokeAgentToken, revokeGuestLink, setGroupMember,
   setPreviewMembers } from "@/lib/access";
 import { dbAction, rebuildPreviewData, setAutoCreate, setPreviewData, type PreviewSource } from "@/lib/databases";
-import { NAME, REPO } from "@/lib/rules";
+import { NAME, REPO, checkTracking } from "@/lib/rules";
 import { newToken, sha256 } from "@/lib/secrets";
 
 export type Result = { ok?: boolean; error?: string; command?: string; projectId?: string; link?: string; message?: string; token?: string } | null;
@@ -71,19 +71,48 @@ export async function addProject(_: Result, f: FormData): Promise<Result> {
   const u = await me();
   return guarded(async () => {
     const o = await orgFor(u.id, field(f, "org"), CAN.manageProjects);
-    const app = field(f, "app"), repo = field(f, "repo"), prodBranch = field(f, "prod_branch") || "main";
+    const app = field(f, "app"), repo = field(f, "repo");
+    const t = tracking(f);
     if (!NAME.test(app)) return { error: "app: the name in infra.yml (lowercase letters, digits, dashes)" };
     if (!REPO.test(repo)) return { error: "repo: owner/name" };
-    if (!/^[A-Za-z0-9._/-]{1,200}$/.test(prodBranch)) return { error: "bad production branch" };
+    const bad = checkTracking(t);
+    if (bad) return { error: bad };
+    if (!t.prod_branch && !t.staging_branch && !t.develop_branch && !t.previews) return { error: "track at least one branch or turn previews on" };
     const [s] = await q<{ id: string }>("SELECT id FROM servers WHERE id = $1 AND org_id = $2", [field(f, "server"), o.id]);
     if (!s) return { error: "choose one of this organization's servers" };
     const rows = await q<{ id: string }>(
-      "INSERT INTO projects (org_id, created_by, server_id, app, repo, prod_branch) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING RETURNING id",
-      [o.id, u.id, s.id, app, repo, prodBranch]);
+      `INSERT INTO projects (org_id, created_by, server_id, app, repo, prod_branch, staging_branch, develop_branch, previews)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT DO NOTHING RETURNING id`,
+      [o.id, u.id, s.id, app, repo, t.prod_branch, t.staging_branch, t.develop_branch, t.previews]);
     if (!rows[0]) return { error: `that server already has an app called ${app}` };
     await audit(`user:${u.login}`, "project:add", `${app} ${repo}`, o.id);
     revalidatePath(`/o/${o.slug}`);
     return { ok: true, projectId: rows[0].id };
+  });
+}
+
+/** The "what deploys" fields of a form: a branch per environment ('' = off) and previews on/off. */
+function tracking(f: FormData) {
+  const b = (env: string) => (f.get(`${env}_on`) === "on" ? field(f, `${env}_branch`).trim() || (env === "prod" ? "main" : env) : "");
+  return { prod_branch: b("prod"), staging_branch: b("staging"), develop_branch: b("develop"), previews: f.get("previews") === "on" };
+}
+
+/** Change which branches a project deploys, and whether pull requests get previews. Admins: it decides what reaches production. */
+export async function saveTracking(_: Result, f: FormData): Promise<Result> {
+  const u = await me();
+  return guarded(async () => {
+    const { o, p } = await projectFor(u, f);
+    if (!atLeast(o.role, "admin")) return { error: "changing what deploys needs the admin role" };
+    const t = tracking(f);
+    const bad = checkTracking(t);
+    if (bad) return { error: bad };
+    if (!t.prod_branch && !t.staging_branch && !t.develop_branch && !t.previews) return { error: "track at least one branch or turn previews on" };
+    await q("UPDATE projects SET prod_branch = $2, staging_branch = $3, develop_branch = $4, previews = $5 WHERE id = $1",
+      [p.id, t.prod_branch, t.staging_branch, t.develop_branch, t.previews]);
+    await audit(`user:${u.login}`, "project:tracking",
+      `${p.app} prod=${t.prod_branch || "off"} staging=${t.staging_branch || "off"} develop=${t.develop_branch || "off"} previews=${t.previews ? "on" : "off"}`, o.id);
+    revalidatePath(`/o/${o.slug}/projects/${p.id}`);
+    return { ok: true, message: "Saved. The next push or pull request follows these settings; running environments stay until you remove them." };
   });
 }
 
