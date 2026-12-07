@@ -65,6 +65,9 @@ load_infra_env() {
   : "${PREVIEW_AUTH_ENABLED:=true}"
   : "${PG_CONTAINER:=infra-postgres}"
   : "${DISK_ALERT_PCT:=80}"
+  : "${PREVIEW_DB_MAX_MB:=2048}"        # a preview database past this turns read-only; past 1.25x, no connections
+  : "${PREVIEW_TEMP_FILE_LIMIT:=1GB}"   # a preview's sorts and hashes may spill at most this much to disk
+  : "${DISK_MIN_FREE_PCT:=10}"          # below this much free on Postgres' disk, previews freeze and none are created
   : "${HOST_MODE:=shared}"
   : "${STACK_PREFIX:=infra}"
   : "${TRAEFIK_BIND:=0.0.0.0}"

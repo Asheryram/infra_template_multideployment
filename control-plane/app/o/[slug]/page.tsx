@@ -4,6 +4,18 @@ import { q } from "@/lib/db";
 import { CAN, atLeast, orgFor } from "@/lib/orgs";
 import { AddProject, AddServer, Reenroll } from "./forms";
 import { AddPanel, Badge, Card, List, Row, StatusBadge, ago, what, who } from "../../ui";
+import { bytes, pct, type Metrics } from "@/lib/metrics";
+
+/** "CPU 12% · memory 41% · disk 63% (31 GB free)", from the latest readings, when they're recent. */
+function vitals(s: { metrics: Metrics | null; metrics_at: Date | null }) {
+  const h = s.metrics?.host;
+  if (!h || !s.metrics_at || Date.now() - new Date(s.metrics_at).getTime() > 10 * 60_000) return null;
+  const frozen = s.metrics?.databases?.databases.filter((d) => d.frozen).length ?? 0;
+  return (<>
+    <span>CPU <b>{Math.round(h.cpu_pct)}%</b></span><span>memory <b>{pct(h.mem_used, h.mem_total)}%</b></span>
+    <span>disk <b className={pct(h.disk_used, h.disk_total) >= 90 ? "danger" : ""}>{pct(h.disk_used, h.disk_total)}%</b> ({bytes(h.disk_total - h.disk_used)} free)</span>
+    {frozen > 0 && <span className="danger">{frozen} preview database{frozen === 1 ? "" : "s"} frozen</span>}</>);
+}
 
 export const dynamic = "force-dynamic";
 
@@ -13,8 +25,8 @@ export default async function Overview({ params }: { params: Promise<{ slug: str
   const org = await orgFor(u.id, slug);            // the layout already returned 404 for non-members
   const canServers = atLeast(org.role, CAN.manageServers), canProjects = atLeast(org.role, CAN.manageProjects);
   const [servers, projects, jobs] = await Promise.all([
-    q<{ id: string; name: string; last_seen_at: Date | null; agent_version: string | null; enrolled: boolean }>(
-      "SELECT id, name, last_seen_at, agent_version, agent_key_hash IS NOT NULL AS enrolled FROM servers WHERE org_id = $1 ORDER BY name", [org.id]),
+    q<{ id: string; name: string; last_seen_at: Date | null; agent_version: string | null; enrolled: boolean; metrics: Metrics | null; metrics_at: Date | null }>(
+      "SELECT id, name, last_seen_at, agent_version, agent_key_hash IS NOT NULL AS enrolled, metrics, metrics_at FROM servers WHERE org_id = $1 ORDER BY name", [org.id]),
     q<{ id: string; app: string; repo: string; server: string; prod_branch: string; envs: string[] | null; last_status: string | null; last_at: Date | null }>(
       `SELECT p.id, p.app, p.repo, s.name AS server, p.prod_branch,
               (SELECT array_agg(env ORDER BY env = 'prod' DESC, env) FROM (
@@ -54,7 +66,8 @@ export default async function Overview({ params }: { params: Promise<{ slug: str
           {servers.map((s) => (
             <Row key={s.id}
               title={<><span className={`dot${online(s.last_seen_at) ? " on" : ""}`} />{s.name}</>}
-              sub={s.enrolled ? `agent ${s.agent_version ?? "?"} · seen ${ago(s.last_seen_at)}` : "waiting for the install command to run"}
+              sub={<>{s.enrolled ? `agent ${s.agent_version ?? "?"} · seen ${ago(s.last_seen_at)}` : "waiting for the install command to run"}
+                {vitals(s) && <><br /><span className="vitals">{vitals(s)}</span></>}</>}
               right={canServers ? <Reenroll org={org.slug} server={s.id} /> : undefined} />))}
         </List>
         {canServers && <AddPanel label="Add a server" open={servers.length === 0}><AddServer org={org.slug} /></AddPanel>}

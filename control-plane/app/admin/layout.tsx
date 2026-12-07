@@ -21,7 +21,7 @@ export default async function AdminLayout({ children }: { children: ReactNode })
           <form action={async () => { "use server"; await signOut({ redirectTo: "/" }); }}>
             <button className="avatar-btn" title={`Signed in as ${u.login}. Sign out`}><span className="avatar" aria-hidden="true">{u.login.slice(0, 1).toUpperCase()}</span><span className="avatar-name">{u.login}</span><span className="avatar-out">Sign out</span></button></form>
         </div>
-        <MainNav links={[["/admin", "Organizations"], ["/admin/people", "People"], ["/dashboard", "My dashboard"]]} />
+        <MainNav links={[["/admin", "Organizations"], ["/admin/servers", "Servers"], ["/admin/people", "People"], ["/dashboard", "My dashboard"]]} />
       </header>
       {children}
     </>

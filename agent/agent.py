@@ -13,9 +13,9 @@ Environment:
 Secrets: on first start the agent makes an RSA-3072 key pair and publishes the public half. The dashboard encrypts
 each secret in the browser to that key, so only this server can read it; the control plane stores ciphertext.
 """
-import base64, io, json, os, re, shutil, subprocess, sys, tarfile, time, urllib.error, urllib.request
+import base64, io, json, os, re, shutil, subprocess, sys, tarfile, threading, time, urllib.error, urllib.request
 
-VERSION = "0.4.7"
+VERSION = "0.4.8"
 CP = os.environ.get("INFRA_CONTROL_PLANE", "").rstrip("/")
 KEY_FILE = os.environ.get("INFRA_AGENT_KEY_FILE", "/etc/infra/agent.key")
 CLI = os.environ.get("INFRA_CLI", "/opt/infra/bin/infra")
@@ -827,6 +827,87 @@ def run(job, key, enc=None):
     log(f"job {jid}: {result['status']}")
 
 
+# ── server readings ────────────────────────────────────────────────────────────────────────────────────────────────
+# Every METRICS_EVERY seconds: CPU, memory and disk of the host, the containers using the most, Docker's disk use, and
+# every database's size, after `infra db guard` has enforced the preview size limits. /proc/stat, /proc/meminfo and
+# /proc/loadavg are the host's own inside a container; /var/lib/infra is a host mount, so statvfs sees the host disk.
+METRICS_EVERY = int(os.environ.get("INFRA_METRICS_EVERY", "120"))
+
+
+def _cpu_times():
+    with open("/proc/stat") as f:
+        v = [int(x) for x in f.readline().split()[1:]]
+    return sum(v), v[3] + (v[4] if len(v) > 4 else 0)       # total, idle + iowait
+
+
+def host_metrics():
+    t1, i1 = _cpu_times(); time.sleep(1); t2, i2 = _cpu_times()
+    mem = {}
+    with open("/proc/meminfo") as f:
+        for line in f:
+            k, v = line.split(":", 1)
+            mem[k] = int(v.split()[0]) * 1024
+    with open("/proc/loadavg") as f:
+        load = [float(x) for x in f.read().split()[:3]]
+    st = os.statvfs(STATE_DIR if os.path.isdir(STATE_DIR) else "/")
+    total, free = st.f_blocks * st.f_frsize, st.f_bavail * st.f_frsize
+    return {"cpu_pct": round(100 * (1 - (i2 - i1) / max(1, t2 - t1)), 1), "cpus": os.cpu_count(), "load": load,
+            "mem_total": mem.get("MemTotal", 0), "mem_used": mem.get("MemTotal", 0) - mem.get("MemAvailable", 0),
+            "disk_total": total, "disk_used": total - free}
+
+
+def _size(s):
+    """'1.2GiB' / '512MB' / '0B' → bytes."""
+    m = re.match(r"^\s*([\d.]+)\s*([KMGT]?i?B)", s or "")
+    if not m:
+        return 0
+    mult = {"B": 1, "KB": 1e3, "MB": 1e6, "GB": 1e9, "TB": 1e12, "KiB": 1024, "MiB": 1024**2, "GiB": 1024**3, "TiB": 1024**4}
+    return int(float(m.group(1)) * mult.get(m.group(2), 1))
+
+
+def _docker_json(args, timeout=30):
+    p = subprocess.run(["docker", *args, "--format", "{{json .}}"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                       text=True, timeout=timeout)
+    return [json.loads(l) for l in p.stdout.splitlines() if l.strip().startswith("{")] if p.returncode == 0 else []
+
+
+def collect_metrics():
+    m = {"agent": VERSION, "host": None, "containers": [], "docker_disk": [], "databases": None}
+    try:
+        m["host"] = host_metrics()
+    except Exception as e:
+        log(f"metrics: host readings failed ({e.__class__.__name__})")
+    try:
+        rows = _docker_json(["stats", "--no-stream"])
+        cs = [{"name": r.get("Name", "")[:80], "cpu_pct": float(str(r.get("CPUPerc", "0")).rstrip("%") or 0),
+               "mem": _size(str(r.get("MemUsage", "")).split("/")[0])} for r in rows]
+        m["containers"] = sorted(cs, key=lambda c: -c["mem"])[:12]
+        m["docker_disk"] = [{"type": r.get("Type", ""), "size": _size(r.get("Size", "")), "reclaimable": _size(r.get("Reclaimable", ""))}
+                            for r in _docker_json(["system", "df"])]
+    except Exception as e:
+        log(f"metrics: docker readings failed ({e.__class__.__name__})")
+    try:
+        p = subprocess.run([CLI, "db", "guard", "--json"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=300)
+        last = ANSI.sub("", p.stdout).strip().splitlines()[-1] if p.stdout.strip() else ""
+        if p.returncode == 0 and last.startswith("{"):
+            m["databases"] = json.loads(last)
+    except Exception as e:
+        log(f"metrics: database readings failed ({e.__class__.__name__})")
+    return m
+
+
+def metrics_loop(key):
+    while True:
+        try:
+            call("POST", "/api/v1/agent/metrics", collect_metrics(), key, timeout=30)
+        except urllib.error.HTTPError as e:
+            if e.code != 404:                       # an older control plane: readings simply aren't kept
+                log(f"metrics: control plane answered {e.code}")
+        except Exception as e:
+            log(f"metrics: not sent ({e.__class__.__name__})")
+        time.sleep(METRICS_EVERY)
+
+
 def main():
     if sys.argv[1:] == ["gate"]:
         return run_gate()
@@ -835,6 +916,8 @@ def main():
     key = agent_key()
     enc = setup_encryption(key)
     ensure_gate()
+    if METRICS_EVERY > 0:
+        threading.Thread(target=metrics_loop, args=(key,), daemon=True, name="metrics").start()
     log(f"agent {VERSION} polling {CP}")
     backoff = 1
     while True:

@@ -116,6 +116,8 @@ db_ensure() {
   fi
   # Statement timeout is a role-level default — overrides postgresql.conf for this role only.
   psql_admin -c "ALTER ROLE \"$role\" SET statement_timeout = $stmt_timeout"
+  # A preview's temporary files (big sorts, hashes) are capped: temp_file_limit is superuser-only, so the app can't lift it.
+  if [[ $cls == preview ]]; then psql_admin -c "ALTER ROLE \"$role\" SET temp_file_limit = '${PREVIEW_TEMP_FILE_LIMIT:-1GB}'"; fi
 
   db_exists "$db" && return 0
 
@@ -212,6 +214,82 @@ db_origin_get() { [[ -f $1/.db_origin_$2 ]] && sed -n "s/^$3=//p" "$1/.db_origin
 db_provision_declared() {
   local sd=$1 app=$2 env=$3 id=$4 db=$5 fixed=$6 n=$7 cls tpl=""
   cls=$(env_class "$env")
+  if [[ $cls == preview ]] && ! db_exists "$db" && pg_disk_low; then
+    die "Postgres' disk has less than ${DISK_MIN_FREE_PCT}% free: no new preview databases until space is freed (infra db guard)"
+  fi
   if [[ $cls == preview ]]; then tpl=$(db_template_for "$app" "$id" "$n"); fi
   db_provision "$sd" "$db" "$fixed" "$cls" "$tpl"
+}
+
+# ── preview size limits ───────────────────────────────────────────────────────────────────────────────────────────
+# Postgres has no per-database quota, so a watchdog enforces one (infra db guard, every 2 minutes from the agent):
+#   over PREVIEW_DB_MAX_MB        → read-only by default (default_transaction_read_only): the app still reads its data
+#   over 1.25 × PREVIEW_DB_MAX_MB → no connections at all (ALLOW_CONNECTIONS false): read-only is a default a
+#                                   determined client can switch off, this is not
+#   Postgres disk under DISK_MIN_FREE_PCT free → every preview database read-only, and none created (db_provision_declared)
+# Lifted on the next run once the database is back under 90% of the limit and the disk has room (after a reset or wipe).
+# Markers: $DEPLOY_ROOT/<app>/<env>/.db_frozen_<db> holds the reason. Production, staging and develop are never touched.
+
+# pg_disk: "<used %> <free bytes>" of the filesystem holding Postgres' data
+pg_disk() {
+  docker exec "$PG_CONTAINER" sh -c 'df -Pk "${PGDATA:-/var/lib/postgresql/data}" | awk "NR==2 {gsub(\"%\",\"\",\$5); print \$5, \$4 * 1024}"'
+}
+pg_disk_low() { local used; read -r used _ < <(pg_disk 2>/dev/null || echo "0 0"); (( used > 100 - ${DISK_MIN_FREE_PCT:-10} )); }
+
+db_freeze() { # stack_dir db level(readonly|closed) reason
+  local sd=$1 db=$2 level=$3 reason=$4 prev
+  prev=$(head -n1 "$sd/.db_frozen_$db" 2>/dev/null | cut -d' ' -f1 || true)
+  [[ $prev == "$level" ]] && return 0
+  if [[ $level == closed ]]; then
+    psql_admin -c "ALTER DATABASE \"$db\" WITH ALLOW_CONNECTIONS false"
+  else
+    psql_admin -c "ALTER DATABASE \"$db\" WITH ALLOW_CONNECTIONS true" -c "ALTER DATABASE \"$db\" SET default_transaction_read_only = on"
+  fi
+  sql_scalar "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE datname = '$db' AND pid <> pg_backend_pid()" >/dev/null
+  printf '%s %s\n' "$level" "$reason" > "$sd/.db_frozen_$db"
+  log "AUDIT guard: $db $level ($reason)"
+}
+db_thaw() { # stack_dir db
+  local sd=$1 db=$2
+  [[ -e $sd/.db_frozen_$db ]] || return 0
+  psql_admin -c "ALTER DATABASE \"$db\" WITH ALLOW_CONNECTIONS true" -c "ALTER DATABASE \"$db\" RESET default_transaction_read_only"
+  sql_scalar "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE datname = '$db' AND pid <> pg_backend_pid()" >/dev/null
+  rm -f "$sd/.db_frozen_$db"
+  log "AUDIT guard: $db back to normal"
+}
+
+# db_guard [--json]: enforce the preview limits; with --json print the disk and every database's size.
+db_guard() {
+  pg_running || { [[ ${1:-} == --json ]] && echo '{"error":"postgres is not running"}'; return 0; }
+  local max=$(( ${PREVIEW_DB_MAX_MB:-2048} * 1024 * 1024 )) used free low=false items=() f sd db app env size frozen
+  read -r used free < <(pg_disk || echo "0 0")
+  (( used > 100 - ${DISK_MIN_FREE_PCT:-10} )) && low=true
+  # every database with its size, in one query
+  declare -A sizes=()
+  while IFS='|' read -r db size; do [[ -n $db ]] && sizes[$db]=$size; done \
+    < <(sql_scalar "SELECT datname || '|' || pg_database_size(datname) FROM pg_database WHERE NOT datistemplate AND datname <> 'postgres'")
+  for f in "$DEPLOY_ROOT"/*/*/.db_password_*; do
+    [[ -e $f ]] || continue
+    sd=${f%/.db_password_*}; db=${f##*/.db_password_}; env=${sd##*/}; app=${sd%/*}; app=${app##*/}
+    size=${sizes[$db]:-}
+    [[ -n $size ]] || continue
+    if [[ $env == pr-* ]]; then
+      if (( size > max * 5 / 4 )); then db_freeze "$sd" "$db" closed "over $(( max * 5 / 4 / 1048576 )) MB"
+      elif (( size > max )); then db_freeze "$sd" "$db" readonly "over ${PREVIEW_DB_MAX_MB:-2048} MB"
+      elif [[ $low == true ]]; then db_freeze "$sd" "$db" readonly "disk under ${DISK_MIN_FREE_PCT:-10}% free"
+      elif (( size <= max * 9 / 10 )); then db_thaw "$sd" "$db"
+      fi
+    fi
+    frozen=$(cat "$sd/.db_frozen_$db" 2>/dev/null || true)
+    items+=("$(jq -cn --arg app "$app" --arg env "$env" --arg name "$db" --argjson bytes "$size" --arg frozen "$frozen" \
+      '{app:$app, env:$env, name:$name, bytes:$bytes, frozen:$frozen}')")
+    unset "sizes[$db]"
+  done
+  if [[ ${1:-} == --json ]]; then
+    local other=0 k; for k in "${!sizes[@]}"; do other=$(( other + ${sizes[$k]} )); done
+    printf '%s\n' "${items[@]:-}" | jq -cs --argjson used "$used" --argjson free "$free" --argjson low "$low" \
+      --argjson max "$max" --argjson other "$other" \
+      '{disk:{used_pct:$used, free_bytes:$free, low:$low}, preview_max_bytes:$max, other_bytes:$other,
+        databases:([ .[] | select(. != null) ] | sort_by(-.bytes))}'
+  fi
 }

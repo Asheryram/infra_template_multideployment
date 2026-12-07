@@ -12,7 +12,7 @@ function Message({ r }: { r: Result }) {
 }
 const Hidden = ({ v }: { v: Record<string, string> }) => <>{Object.entries(v).map(([k, x]) => <input key={k} type="hidden" name={k} value={x} />)}</>;
 
-type Db = { id: string; name: string; created: boolean; exists: boolean; wiped: boolean; size: string; origin?: string; origin_at?: string };
+type Db = { id: string; name: string; created: boolean; exists: boolean; wiped: boolean; size: string; origin?: string; origin_at?: string; frozen?: string };
 
 /** "from the preview data, 2 d ago" — where a database's data came from, as the server recorded it. */
 function originLabel(d: Db) {
@@ -43,6 +43,9 @@ export function EnvDatabases({ org, project, env, dbs, sources, canChange, previ
           <li key={d.id}><code>{d.id}</code> · {d.created ? (d.exists ? <span className="ok">ready, {d.size}</span> : <span className="error">missing in Postgres</span>)
             : d.wiped ? <span className="muted">wiped</span> : <span className="muted">not created</span>}
             {d.created && originLabel(d) && <span className="kv"> · {originLabel(d)}</span>}
+            {d.frozen && <> <span className={`badge2 ${d.frozen.startsWith("closed") ? "bad" : "busy"}`}
+              title="The preview size limit: Reset or Wipe brings it back under, and it's lifted within two minutes">
+              {d.frozen.startsWith("closed") ? "no connections" : "read-only"}: {d.frozen.split(" ").slice(1).join(" ")}</span></>}
             {preview && d.created && d.origin === "preview-data" && d.origin_at && previewDataAt && new Date(previewDataAt) > new Date(d.origin_at)
               && <> <span className="badge2 busy">older than the preview data</span></>}</li>))}</ul>}
     <div className="actions">

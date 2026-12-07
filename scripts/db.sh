@@ -28,6 +28,11 @@
 #   infra db template <app> --from <env> --scrub <file.sql> [--check <file.sql>] [--db <id>] [--allow-prod]
 #                                                  build it from a live environment, sanitised and checked first
 #   infra db drop-template <app> [--db <id>]
+#   infra db guard [--json]                        size limits for previews (run every 2 minutes by the agent):
+#                                                  a preview database over PREVIEW_DB_MAX_MB turns read-only; past
+#                                                  1.25x it stops taking connections; with the Postgres disk under
+#                                                  DISK_MIN_FREE_PCT free, every preview freezes. Lifted once it fits.
+#                                                  Prints every database's size (and frozen state) with --json.
 #
 # A template without --db applies only to apps that declare exactly one database; with several, give
 # each one its own (--db <service>:<inject_as>) so a database is never cloned from another one's data.
@@ -94,6 +99,10 @@ set_var() { # app scope key value → console variable file
 }
 
 case $action in
+  guard)
+    db_guard "${1:-}"
+    ;;
+
   info)
     app=${1:?app}; env=${2:?env}; need_stack "$app" "$env"
     rows=$(declared_of "$app" "$env"); items=()
@@ -106,9 +115,10 @@ case $action in
       items+=("$(jq -cn --arg id "$id" --arg service "$svc" --arg inject_as "$inject" --arg name "$name" --arg size "$size" \
         --arg url "$([[ $created == true ]] && db_url_for "$SD" "$name" || true)" \
         --arg origin "$(db_origin_get "$SD" "$name" from)" --arg origin_at "$(db_origin_get "$SD" "$name" at)" \
+        --arg frozen "$(cat "$SD/.db_frozen_$name" 2>/dev/null || true)" \
         --argjson created "$created" --argjson exists "$exists" --argjson wiped "$wiped" \
         '{id:$id, service:$service, inject_as:$inject_as, name:$name, created:$created, exists:$exists, wiped:$wiped, size:$size, url:$url,
-          origin:$origin, origin_at:$origin_at}')")
+          origin:$origin, origin_at:$origin_at, frozen:$frozen}')")
     done 3<<< "$rows"
     json=$(printf '%s\n' "${items[@]:-}" | jq -cs '[ .[] | select(. != null) ]')
     if [[ ${3:-} == --json ]]; then jq -cn --argjson databases "$json" '{databases:$databases}'
@@ -147,7 +157,7 @@ case $action in
       db_is_created "$SD" "$name" || continue
       if db_exists "$name"; then psql_admin -c "DROP DATABASE \"$name\" WITH (FORCE)"; fi
       touch "$SD/.db_wiped_$name"        # later deploys must NOT bring it back — only `create` does
-      rm -f "$SD/.db_origin_$name"
+      rm -f "$SD/.db_origin_$name" "$SD/.db_frozen_$name"
       n=$((n + 1))
     done 3<<< "$rows"
     log "$n database(s) wiped — apply with: infra redeploy $app $env (the URL is no longer injected)"
