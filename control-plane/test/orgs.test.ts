@@ -316,6 +316,24 @@ test("secrets must be sealed to the server's current key and well-formed", { ski
   assert.equal((row as Record<string, unknown>).sealed, undefined);
 });
 
+test("pasted variables are saved together or not at all, with the same rules as one at a time", { skip }, async () => {
+  const m = await projectWithServer("maintainer");
+  const before = (await db.q<{ v: number }>("SELECT vars_version AS v FROM projects WHERE id = $1", [m.p.id]))[0].v;
+  await vars.setMany(m.org, m.p, m.member, "m", "preview", [
+    { name: "TZ", secret: false, value: "UTC" }, { name: "JWT_SECRET", secret: true, sealed: SEALED, keyId: m.keyId }]);
+  const rows = await vars.listVars(m.p.id);
+  assert.deepEqual(rows.map((r) => [r.name, r.secret, r.value]).sort(), [["JWT_SECRET", true, null], ["TZ", false, "UTC"]]);
+  const after = (await db.q<{ v: number }>("SELECT vars_version AS v FROM projects WHERE id = $1", [m.p.id]))[0].v;
+  assert.equal(after, before + 1);                                       // one change, one delivery
+  // one bad item (a platform name, a secret sealed to another key, a value that can't be written, a repeat) saves nothing
+  for (const bad of [{ name: "PORT", secret: false, value: "1" }, { name: "K", secret: true, sealed: SEALED, keyId: "0000000000000000" },
+                     { name: "X", secret: false, value: "it's $5" }, { name: "NEW", secret: false, value: "2" }]) {
+    assert.equal(await code(vars.setMany(m.org, m.p, m.member, "m", "preview", [{ name: "NEW", secret: false, value: "1" }, bad])), 403);
+  }
+  assert.equal((await vars.listVars(m.p.id)).some((r) => r.name === "NEW"), false);
+  assert.equal(await code(vars.setMany(m.org, m.p, m.member, "m", "prod", [{ name: "A", secret: false, value: "1" }])), 403);  // role still applies
+});
+
 test("changes bump the version and queue exactly one delivery with the latest values", { skip }, async () => {
   const a = await projectWithServer("admin");
   await vars.setPlain(a.org, a.p, a.member, "a", "preview", "A", "1");

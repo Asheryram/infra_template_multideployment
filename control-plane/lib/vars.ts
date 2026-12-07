@@ -110,6 +110,40 @@ export async function setSecret(org: Org, p: Project, userId: string, login: str
   }, `user:${login}`);
 }
 
+export type ManyItem = { name: string; secret: boolean; value?: string; sealed?: string; keyId?: string };
+
+/** Several variables for one scope, pasted at once: every one is checked first, then all are stored in one transaction
+ *  and delivered once, so a mistake in one line saves none of them. */
+export async function setMany(org: Org, p: Project, userId: string, login: string, scope: string, items: ManyItem[]) {
+  if (!items.length) throw new Denied(403, "nothing to save");
+  if (items.length > 100) throw new Denied(403, "at most 100 variables at a time");
+  const names = new Set<string>();
+  for (const it of items) {
+    check(org, scope, it.name);
+    if (names.has(it.name)) throw new Denied(403, `${it.name} is there twice`);
+    names.add(it.name);
+    if (it.secret) {
+      if (!p.enc_key_id) throw new Denied(403, `server ${p.server} hasn't published its encryption key yet: update its agent`);
+      if (it.keyId !== p.enc_key_id) throw new Denied(403, "the server's key changed while you were typing: reload the page and paste again");
+      if (!it.sealed || !SEALED.test(it.sealed) || it.sealed.length > 16384) throw new Denied(403, `${it.name}: the encrypted value is malformed`);
+    } else {
+      const bad = plainValueProblem(it.value ?? "");
+      if (bad) throw new Denied(403, `${it.name}: ${bad}`);
+    }
+  }
+  await write(p.id, async (c) => {
+    for (const it of items) {
+      await c.query(`INSERT INTO project_vars (project_id, scope, name, secret, value, sealed, key_id, updated_by, updated_at)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())
+                     ON CONFLICT (project_id, scope, name) DO UPDATE SET secret = $4, value = $5, sealed = $6, key_id = $7,
+                       updated_by = $8, updated_at = now()`,
+        [p.id, scope, it.name, it.secret, it.secret ? null : it.value ?? "", it.secret ? it.sealed : null, it.secret ? it.keyId : null, userId]);
+      await c.query("INSERT INTO audit (actor, action, detail, org_id) VALUES ($1, $2, $3, $4)",
+        [`user:${login}`, it.secret ? "secret:set" : "var:set", `${p.app} ${scope} ${it.name}`, org.id]);
+    }
+  }, `user:${login}`);
+}
+
 export async function deleteVar(org: Org, p: Project, login: string, scope: string, name: string) {
   check(org, scope, name);
   await write(p.id, async (c) => {

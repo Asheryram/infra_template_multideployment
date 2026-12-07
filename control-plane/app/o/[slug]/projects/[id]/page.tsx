@@ -6,7 +6,7 @@ import { CAN, Denied, atLeast, orgFor } from "@/lib/orgs";
 import { listVars, liveEnvs, projectIn, roleForScope } from "@/lib/vars";
 import { lastInfo, previewData, roleFor } from "@/lib/databases";
 import { listAgentTokens, listGroups, listGuestLinks, previewGroups } from "@/lib/access";
-import { CopyBlock, DeleteVariable, Destroy, RegistryForm, Redeploy, RemoveProject, VariableForm } from "./forms";
+import { CopyBlock, DeleteVariable, Destroy, PasteVariables, RegistryForm, Redeploy, RemoveProject, VariableForm } from "./forms";
 import { AGENTS_MD, INFRA_YML, WORKFLOW_YML, cpUrl, fill } from "@/lib/starter";
 import { AutoCreate, EnvDatabases, PreviewDataForm, Rebuild } from "./db-forms";
 import { AgentTokens, GuestLinks, MembersAccess } from "../../access-forms";
@@ -119,6 +119,9 @@ async function VariablesTab({ org, p, vars, canEdit, isAdmin, previews }: { org:
     {canEdit ? (
       <Card><AddPanel label="Add or change a variable" open={vars.length === 0}>
         <VariableForm org={org.slug} project={p.id} pubkey={p.enc_pubkey} keyId={p.enc_key_id} isAdmin={isAdmin} services={[]} previews={previews} />
+      </AddPanel>
+      <AddPanel label="Paste several at once">
+        <PasteVariables org={org.slug} project={p.id} pubkey={p.enc_pubkey} keyId={p.enc_key_id} isAdmin={isAdmin} previews={previews} />
       </AddPanel>
         <p className="row-sub">Order, lowest first: the repo&apos;s <code>.infradeploy/env/</code>, All environments, the environment&apos;s own value,
           then one pull request&apos;s own value. Previews don&apos;t get All-environments values, so production secrets never reach code from a pull request.

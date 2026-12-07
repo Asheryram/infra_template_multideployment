@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { currentUser } from "@/auth";
 import { audit, q } from "@/lib/db";
 import { CAN, Denied, addMemberByLogin, atLeast, createInvite, orgFor, removeMember, setRole, type Role } from "@/lib/orgs";
-import { deleteVar, liveEnvs, projectIn, setPlain, setRegistry, setSecret } from "@/lib/vars";
+import { deleteVar, liveEnvs, projectIn, setMany, setPlain, setRegistry, setSecret, type ManyItem } from "@/lib/vars";
 import { createAgentToken, createGroup, createGuestLink, deleteGroup, revokeAgentToken, revokeGuestLink, setGroupMember,
   setPreviewMembers } from "@/lib/access";
 import { dbAction, rebuildPreviewData, setAutoCreate, setPreviewData, type PreviewSource } from "@/lib/databases";
@@ -193,6 +193,23 @@ export async function saveVariable(_: Result, f: FormData): Promise<Result> {
     else await setPlain(o, p, u.id, u.login, scope, name, String(f.get("value") ?? ""));
     revalidatePath(`/o/${o.slug}/projects/${p.id}`);
     return { ok: true, message: `${name} saved for ${scope}. It reaches the server in a few seconds; redeploy to apply it.` };
+  });
+}
+
+/** Several variables pasted at once (one scope); secrets arrive sealed by the browser, like one at a time. */
+export async function saveVariables(_: Result, f: FormData): Promise<Result> {
+  const u = await me();
+  return guarded(async () => {
+    const { o, p } = await projectFor(u, f);
+    let items: ManyItem[];
+    try { items = JSON.parse(field(f, "items")); } catch { return { error: "couldn't read the pasted variables" }; }
+    if (!Array.isArray(items)) return { error: "couldn't read the pasted variables" };
+    items = items.map((i) => ({ name: String(i?.name ?? ""), secret: i?.secret === true, value: i?.value === undefined ? undefined : String(i.value),
+      sealed: i?.sealed === undefined ? undefined : String(i.sealed), keyId: i?.keyId === undefined ? undefined : String(i.keyId) }));
+    const scope = field(f, "env");
+    await setMany(o, p, u.id, u.login, scope, items);
+    revalidatePath(`/o/${o.slug}/projects/${p.id}`);
+    return { ok: true, message: `${items.length} variable${items.length === 1 ? "" : "s"} saved for ${scope}. They reach the server in a few seconds; redeploy to apply them.` };
   });
 }
 

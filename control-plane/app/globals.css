@@ -490,3 +490,14 @@ table.docs-table td:first-child { color: var(--foam); width: 30%; white-space: n
 .film-transcript p { color: var(--foam); margin: 0 0 4px; max-width: 70ch; }
 /* phones: the button goes under the picture, so it never covers the film or its captions */
 @media (max-width: 640px) { .film-sound { position: static; display: flex; justify-content: center; width: calc(100% - 20px); margin: 10px; } }
+
+/* Variables: paste several at once */
+form.paste { display: grid; gap: 12px; margin-top: 12px; }
+form.paste > .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; }
+form.paste > button { justify-self: start; }
+.paste-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--rope); border-radius: 12px; overflow: hidden; }
+.paste-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 9px 12px; border-top: 1px solid var(--rope-soft, #182b47); }
+.paste-list li:first-child { border-top: 0; }
+.paste-list code { font-weight: 600; }
+.paste-value { flex: 1; min-width: 0; color: var(--mist); font: 13px var(--mono); overflow-wrap: anywhere; }
+.paste-list label.check input { width: 18px; flex: 0 0 18px; }

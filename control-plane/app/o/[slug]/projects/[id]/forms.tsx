@@ -1,7 +1,8 @@
 "use client";
-import { startTransition, useActionState, useRef, useState } from "react";
+import { startTransition, useActionState, useMemo, useRef, useState } from "react";
 import { seal } from "@/lib/client/seal";
-import { destroyPreview, redeployEnv, removeProject, removeVariable, saveRegistry, saveVariable, type Result } from "../../actions";
+import { parsePaste } from "@/lib/env-paste";
+import { destroyPreview, redeployEnv, removeProject, removeVariable, saveRegistry, saveVariable, saveVariables, type Result } from "../../actions";
 
 function Message({ r }: { r: Result }) {
   if (r?.error) return <p className="error" role="alert">{r.error}</p>;
@@ -92,6 +93,84 @@ export function VariableForm({ org, project, pubkey, keyId, isAdmin, services, p
       : "Plain variables are visible to everyone in the organization. Use a secret for passwords, tokens and keys."}
       {target.startsWith("pr") && " A pull request's own value overrides the Previews one for that pull request only, and is removed when its preview is."}
       {!isAdmin && " Production and all-environment variables need the admin role."}</p>
+    {local && <p className="error" role="alert">{local}</p>}
+    <Message r={r} />
+  </>);
+}
+
+/** Several variables at once: the lines of a .env file. Nothing is sent until "Save": the secrets among them are
+ *  encrypted here first, like one at a time, and all of them are saved together or none. */
+export function PasteVariables({ org, project, pubkey, keyId, isAdmin, previews = [] }: Omit<Props, "services">) {
+  const [r, action, pending] = useActionState(saveVariables, null);
+  const [text, setText] = useState("");
+  const [target, setTarget] = useState("preview");
+  const [pr, setPr] = useState("");
+  const [flip, setFlip] = useState<Record<string, boolean>>({});   // the person's own choice of secret or not, by name
+  const [busy, setBusy] = useState(false);
+  const [local, setLocal] = useState<string | null>(null);
+  const envs = ENVS.filter((e) => isAdmin || !e.admin);
+  const parsed = useMemo(() => parsePaste(text), [text]);
+  const vars = parsed.vars.map((v) => ({ ...v, secret: flip[v.name] ?? v.secret }));
+
+  async function save(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setLocal(null);
+    let env = target;
+    if (target === "pr") {
+      const n = pr.replace(/^#/, "").trim();
+      if (!/^[1-9][0-9]{0,6}$/.test(n)) return setLocal("Enter the pull request number, e.g. 12.");
+      env = `pr-${n}`;
+    }
+    if (parsed.problems.length || !vars.length) return;
+    const items = [];
+    if (vars.some((v) => v.secret) && (!pubkey || !keyId)) return setLocal("The server hasn't published its encryption key yet. Update its agent, then reload.");
+    setBusy(true);
+    try {
+      for (const v of vars) {
+        items.push(v.secret ? { name: v.name, secret: true, sealed: await seal(pubkey!, v.value, `${project}/${env}/${v.name}`), keyId }
+                            : { name: v.name, secret: false, value: v.value });
+      }
+    } catch {
+      setBusy(false);
+      return setLocal("This browser couldn't encrypt the values (it needs a secure https page).");
+    }
+    setBusy(false);
+    const f = new FormData();
+    f.set("org", org); f.set("project", project); f.set("env", env); f.set("items", JSON.stringify(items));
+    startTransition(() => action(f));
+    setText(""); setFlip({});
+  }
+
+  return (<>
+    <form className="paste" onSubmit={save}>
+      <label>Variables, one per line
+        <textarea value={text} onChange={(e) => setText(e.target.value)} rows={7} spellCheck={false} autoCapitalize="off" autoCorrect="off"
+          autoComplete="off" placeholder={"JWT_SECRET=…\nSUPERADMIN_EMAIL=you@example.com\nDATAHUB_LIVE=false"} /></label>
+      <div className="row">
+        <label>Environment<select value={target} onChange={(e) => setTarget(e.target.value)}>
+          {envs.map((e) => <option key={e.v} value={e.v}>{e.label}</option>)}
+          <optgroup label="One pull request only">
+            {previews.map((e) => <option key={e} value={e}>Pull request #{e.slice(3)} only</option>)}
+            <option value="pr">Another pull request…</option>
+          </optgroup></select></label>
+        {target === "pr" && <label>Pull request number<input value={pr} onChange={(e) => setPr(e.target.value)} inputMode="numeric" placeholder="12" /></label>}
+      </div>
+      {vars.length > 0 && (
+        <ul className="paste-list">
+          {vars.map((v) => (
+            <li key={v.name}>
+              <code>{v.name}</code>
+              <span className="paste-value">{v.secret ? `hidden, ${v.value.length} characters` : v.value === "" ? "(empty)" : v.value}</span>
+              <label className="check"><input type="checkbox" checked={v.secret} onChange={(e) => setFlip({ ...flip, [v.name]: e.target.checked })} /> Secret</label>
+            </li>))}
+        </ul>)}
+      {parsed.problems.map((p) => <p key={p} className="error">{p}</p>)}
+      <button disabled={pending || busy || !vars.length || parsed.problems.length > 0}>
+        {busy ? "Encrypting…" : pending ? "Saving…" : vars.length ? `Save ${vars.length} variable${vars.length === 1 ? "" : "s"}` : "Save"}</button>
+    </form>
+    <p className="hint">Paste the lines of a .env file. Names that look private (keys, tokens, passwords) are marked secret: check
+      the list before saving. Secrets are encrypted in your browser for this project&apos;s server only. A name that already
+      exists in this environment is replaced.</p>
     {local && <p className="error" role="alert">{local}</p>}
     <Message r={r} />
   </>);

@@ -133,6 +133,12 @@ CMD ["node", "server.js"]`}</pre>
           request only (to try a value without touching the others; it&apos;s removed with the preview). Secrets are encrypted in your
           browser for your server alone: nobody can read them back in Shiplet. Previews never receive production or
           all-environment values. Redeploy an environment to apply a change.</p>
+        <p>Many at once: <b>Paste several at once</b> takes the lines of a <code>.env</code> file, <code>NAME=value</code> each. Names
+          that look private (keys, tokens, passwords) are marked secret; check the list, then save: all of them or none.
+          Values that aren&apos;t secret can also live in the repo, one <code>NAME=value</code> per line, in
+          <code>.infradeploy/env/</code>: <code>common.env</code>, <code>&lt;environment&gt;.env</code> or
+          <code>&lt;environment&gt;.&lt;service&gt;.env</code> (for example <code>preview.api.env</code>). A value set here wins over
+          the file. Never put a secret in those files: they&apos;re in git.</p>
       </section>
 
       <section id="databases"><h2>Databases</h2>
