@@ -4,6 +4,7 @@
 import { randomBytes } from "node:crypto";
 import { pool, q } from "./db";
 import { newToken, sha256 } from "./secrets";
+import { resolveLogin, type Lookup } from "./users";
 
 export const ROLES = ["viewer", "operator", "maintainer", "admin", "owner"] as const;
 export type Role = (typeof ROLES)[number];
@@ -16,55 +17,62 @@ export const CAN = {
 } as const satisfies Record<string, Role>;
 
 export class Denied extends Error { constructor(public status: 403 | 404, msg: string) { super(msg); } }
-export type Org = { id: string; slug: string; name: string; personal: boolean; role: Role };
+export type Org = { id: string; slug: string; name: string; personal: boolean; role: Role; suspended: boolean };
 
 const slugify = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30) || "org";
 
-export async function ensurePersonalOrg(userId: string, login: string) {
-  const [has] = await q("SELECT 1 FROM memberships m JOIN organizations o ON o.id = m.org_id WHERE m.user_id = $1 AND o.personal", [userId]);
-  if (has) return;
-  const c = await pool.connect();
-  try {
-    await c.query("BEGIN");
-    const { rows: [o] } = await c.query("INSERT INTO organizations (slug, name, personal) VALUES ($1, $2, true) RETURNING id",
-      [`${slugify(login)}-${userId}`, login]);
-    await c.query("INSERT INTO memberships (org_id, user_id, role) VALUES ($1, $2, 'owner')", [o.id, userId]);
-    await c.query("COMMIT");
-  } catch (e) { await c.query("ROLLBACK"); throw e; } finally { c.release(); }
-}
-
 export async function myOrgs(userId: string) {
-  return q<Org>(`SELECT o.id, o.slug, o.name, o.personal, m.role FROM memberships m JOIN organizations o ON o.id = m.org_id
-                 WHERE m.user_id = $1 ORDER BY o.personal DESC, o.name`, [userId]);
+  return q<Org>(`SELECT o.id, o.slug, o.name, o.personal, m.role, o.suspended_at IS NOT NULL AS suspended
+                 FROM memberships m JOIN organizations o ON o.id = m.org_id WHERE m.user_id = $1 ORDER BY o.name`, [userId]);
 }
 
 /** The organization as this user sees it, if they hold at least `need`. Non-members get 404. */
 export async function orgFor(userId: string, slug: string, need: Role = "viewer"): Promise<Org> {
-  const [o] = await q<Org>(`SELECT o.id, o.slug, o.name, o.personal, m.role FROM organizations o
-                            JOIN memberships m ON m.org_id = o.id AND m.user_id = $1 WHERE o.slug = $2`, [userId, slug]);
+  const [o] = await q<Org>(`SELECT o.id, o.slug, o.name, o.personal, m.role, o.suspended_at IS NOT NULL AS suspended
+                            FROM organizations o JOIN memberships m ON m.org_id = o.id AND m.user_id = $1 WHERE o.slug = $2`, [userId, slug]);
   if (!o) throw new Denied(404, "no such organization");
+  if (o.suspended) throw new Denied(403, "this organization is suspended; contact your platform administrator");
   if (!atLeast(o.role, need)) throw new Denied(403, `this needs the ${need} role (you are ${o.role})`);
   return o;
 }
 
-export async function createOrg(userId: string, name: string) {
+/** A new organization with `ownerId` as its owner. Only platform admins call this (lib/admin.ts). */
+export async function createOrg(creatorId: string | null, ownerId: string, name: string) {
   name = name.trim();
   if (name.length < 2 || name.length > 60) throw new Denied(403, "name: 2 to 60 characters");
   const slug = `${slugify(name)}-${randomBytes(3).toString("hex")}`;
   const c = await pool.connect();
   try {
     await c.query("BEGIN");
-    const { rows: [o] } = await c.query("INSERT INTO organizations (slug, name) VALUES ($1, $2) RETURNING id, slug", [slug, name]);
-    await c.query("INSERT INTO memberships (org_id, user_id, role) VALUES ($1, $2, 'owner')", [o.id, userId]);
+    const { rows: [o] } = await c.query("INSERT INTO organizations (slug, name, created_by) VALUES ($1, $2, $3) RETURNING id, slug",
+      [slug, name, creatorId]);
+    await c.query("INSERT INTO memberships (org_id, user_id, role) VALUES ($1, $2, 'owner')", [o.id, ownerId]);
     await c.query("COMMIT");
     return o as { id: string; slug: string };
   } catch (e) { await c.query("ROLLBACK"); throw e; } finally { c.release(); }
 }
 
+/** The roles `actor` may hand out: admins up to maintainer, owners up to admin. Owners are made with setRole. */
+export const grantable = (actor: Role): Role[] =>
+  ROLES.filter((r) => r !== "owner" && (actor === "owner" || !atLeast(r, "admin")));
+
+/** Add someone directly by GitHub username (they don't need to have signed in yet). */
+export async function addMemberByLogin(actorId: string, slug: string, login: string, role: Role, lookup?: Lookup) {
+  const o = await orgFor(actorId, slug, CAN.manageMembers);
+  if (!ROLES.includes(role)) throw new Denied(403, "unknown role");
+  if (!grantable(o.role).includes(role))
+    throw new Denied(403, role === "owner" ? "add them as admin, then make them owner" : "only an owner can add admins");
+  let u;
+  try { u = await resolveLogin(login, lookup); } catch (e) { throw new Denied(404, (e as Error).message); }
+  const [m] = await q<{ role: Role }>("SELECT role FROM memberships WHERE org_id = $1 AND user_id = $2", [o.id, u.id]);
+  if (m) throw new Denied(403, `${u.login} is already a member (${m.role})`);
+  await q("INSERT INTO memberships (org_id, user_id, role) VALUES ($1, $2, $3)", [o.id, u.id, role]);
+  return { org: o, user: u };
+}
+
 /** A single-use link joining `org` with `role`. Admins invite up to maintainer; only owners invite admins. */
 export async function createInvite(userId: string, slug: string, role: Role) {
   const o = await orgFor(userId, slug, CAN.manageMembers);
-  if (o.personal) throw new Denied(403, "a personal organization has no other members: create a team organization");
   if (role === "owner") throw new Denied(403, "invite as admin, then make them owner");
   if (!ROLES.includes(role)) throw new Denied(403, "unknown role");
   if (role === "admin" && o.role !== "owner") throw new Denied(403, "only an owner can invite admins");
@@ -80,8 +88,9 @@ export async function acceptInvite(userId: string, token: string) {
   try {
     await c.query("BEGIN");
     const { rows: [inv] } = await c.query(
-      `UPDATE invites SET used_at = now(), used_by = $2 WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()
-       RETURNING org_id, role`, [sha256(token), userId]);
+      `UPDATE invites i SET used_at = now(), used_by = $2 FROM organizations o
+        WHERE i.token_hash = $1 AND i.used_at IS NULL AND i.expires_at > now() AND o.id = i.org_id AND o.suspended_at IS NULL
+       RETURNING i.org_id, i.role`, [sha256(token), userId]);
     if (!inv) throw new Denied(404, "this invite link was already used or has expired");
     // already a member: keep the higher role
     await c.query(`INSERT INTO memberships (org_id, user_id, role) VALUES ($1, $2, $3)
@@ -94,12 +103,12 @@ export async function acceptInvite(userId: string, token: string) {
 }
 
 export async function members(orgId: string) {
-  return q<{ user_id: string; login: string; name: string | null; role: Role }>(
-    `SELECT u.id AS user_id, u.login, u.name, m.role FROM memberships m JOIN users u ON u.id = m.user_id
+  return q<{ user_id: string; login: string; name: string | null; role: Role; signed_in: boolean }>(
+    `SELECT u.id AS user_id, u.login, u.name, m.role, u.last_login_at IS NOT NULL AS signed_in FROM memberships m JOIN users u ON u.id = m.user_id
       WHERE m.org_id = $1 ORDER BY array_position(ARRAY['owner','admin','maintainer','operator','viewer']::org_role[], m.role), u.login`, [orgId]);
 }
 
-async function owners(orgId: string) {
+export async function owners(orgId: string) {
   return Number((await q<{ n: string }>("SELECT count(*) AS n FROM memberships WHERE org_id = $1 AND role = 'owner'", [orgId]))[0].n);
 }
 
@@ -119,7 +128,6 @@ export async function setRole(actorId: string, slug: string, targetId: string, r
 export async function removeMember(actorId: string, slug: string, targetId: string) {
   const self = String(actorId) === String(targetId);
   const o = await orgFor(actorId, slug, self ? "viewer" : CAN.manageMembers);
-  if (o.personal) throw new Denied(403, "you can't leave your personal organization");
   const [t] = await q<{ role: Role }>("SELECT role FROM memberships WHERE org_id = $1 AND user_id = $2", [o.id, targetId]);
   if (!t) throw new Denied(404, "not a member");
   if (!self && o.role !== "owner" && atLeast(t.role, "admin")) throw new Denied(403, "only an owner can remove admins and owners");

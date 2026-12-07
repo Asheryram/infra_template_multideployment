@@ -21,11 +21,16 @@ export async function POST(req: Request) {
   try { body = JSON.parse(raw); } catch { return json(400, { error: "bad json" }); }
   if (!UUID.test(body.project ?? "")) return json(400, { error: "project must be the project id from the dashboard" });
 
-  const [p] = await q<Project & { id: string; server_id: string }>(
-    "SELECT id, server_id, app, repo, envs, prod_branch FROM projects WHERE id = $1", [body.project]);
+  const [p] = await q<Project & { id: string; server_id: string; org_id: string; suspended: boolean }>(
+    `SELECT p.id, p.server_id, p.app, p.repo, p.envs, p.prod_branch, p.org_id, o.suspended_at IS NOT NULL AS suspended
+       FROM projects p JOIN organizations o ON o.id = p.org_id WHERE p.id = $1`, [body.project]);
   if (!p || p.repo.toLowerCase() !== who.repository.toLowerCase()) {
     await audit(`repo:${who.repository}`, "deploy:REJECTED", `project ${body.project} is not registered for this repo`);
     return json(403, { error: "this project is not registered for this repository" });
+  }
+  if (p.suspended) {
+    await audit(`repo:${who.repository}`, "deploy:REJECTED", `${p.app}: organization suspended`, p.org_id);
+    return json(403, { error: "this project's organization is suspended" });
   }
   const problem = checkRequest(p, body, who.ref);
   if (problem) {
@@ -37,6 +42,6 @@ export async function POST(req: Request) {
     `INSERT INTO jobs (project_id, server_id, action, env, tag, branch, commit_sha, bundle)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
     [p.id, p.server_id, body.action, body.env, body.tag ?? "", branch, body.commit || who.sha, body.action === "deploy" ? body.bundle : null]);
-  await audit(`repo:${who.repository}`, `deploy:${body.action}`, `${p.app}/${body.env} tag=${body.tag ?? ""} job=${job.id} actor=${who.actor}`);
+  await audit(`repo:${who.repository}`, `deploy:${body.action}`, `${p.app}/${body.env} tag=${body.tag ?? ""} job=${job.id} actor=${who.actor}`, p.org_id);
   return json(202, { job: job.id });
 }

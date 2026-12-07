@@ -3,11 +3,11 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { currentUser } from "@/auth";
 import { audit, q } from "@/lib/db";
-import { CAN, Denied, createInvite, createOrg, orgFor, removeMember, setRole, type Role } from "@/lib/orgs";
+import { CAN, Denied, addMemberByLogin, createInvite, orgFor, removeMember, setRole, type Role } from "@/lib/orgs";
 import { NAME, REPO } from "@/lib/rules";
 import { newToken, sha256 } from "@/lib/secrets";
 
-export type Result = { ok?: boolean; error?: string; command?: string; projectId?: string; link?: string } | null;
+export type Result = { ok?: boolean; error?: string; command?: string; projectId?: string; link?: string; message?: string } | null;
 
 async function me() {
   const u = await currentUser();
@@ -33,18 +33,6 @@ async function issueToken(serverId: string) {
   const token = newToken("ie");
   await q("INSERT INTO enroll_tokens (token_hash, server_id, expires_at) VALUES ($1, $2, now() + interval '1 hour')", [sha256(token), serverId]);
   return token;
-}
-
-export async function newOrg(_: Result, f: FormData): Promise<Result> {
-  const u = await me();
-  let slug = "";
-  const r = await guarded(async () => {
-    const o = await createOrg(u.id, field(f, "name"));
-    await audit(`user:${u.login}`, "org:create", field(f, "name"), o.id);
-    slug = o.slug; return { ok: true };
-  });
-  if (slug) redirect(`/o/${slug}`);
-  return r;
 }
 
 export async function addServer(_: Result, f: FormData): Promise<Result> {
@@ -111,6 +99,17 @@ export async function invite(_: Result, f: FormData): Promise<Result> {
     const o = await orgFor(u.id, slug);
     await audit(`user:${u.login}`, "member:invite", role, o.id);
     return { ok: true, link: `${process.env.PUBLIC_URL ?? ""}/invite/${token}` };
+  });
+}
+
+export async function addByLogin(_: Result, f: FormData): Promise<Result> {
+  const u = await me();
+  return guarded(async () => {
+    const slug = field(f, "org"), role = field(f, "role") as Role;
+    const { org, user } = await addMemberByLogin(u.id, slug, field(f, "login"), role);
+    await audit(`user:${u.login}`, "member:add", `${user.login} as ${role}`, org.id);
+    revalidatePath(`/o/${slug}/members`);
+    return { ok: true, message: `${user.login} added as ${role}.` };
   });
 }
 

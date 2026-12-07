@@ -29,15 +29,15 @@ export default async function Overview({ params }: { params: Promise<{ slug: str
   return (
     <>
       <h1>{org.name}</h1>
-      <p className="lead">{org.personal ? "Your personal organization. Create a team organization to work with others." : `You are ${org.role} here.`}</p>
+      <p className="lead">You are {org.role} here.</p>
 
       <h2>Servers</h2>
       <section>
         {servers.length > 0 ? (
-          <table><thead><tr><th>Name</th><th>Agent</th><th>Last seen</th><th></th></tr></thead><tbody>
+          <table className="cards"><thead><tr><th>Name</th><th>Agent</th><th>Last seen</th><th></th></tr></thead><tbody>
             {servers.map((s) => (
-              <tr key={s.id}><td>{s.name}</td><td>{s.enrolled ? s.agent_version ?? "enrolled" : <span className="muted">waiting for install</span>}</td>
-                <td>{ago(s.last_seen_at)}</td><td>{canServers && <Reenroll org={org.slug} server={s.id} />}</td></tr>))}
+              <tr key={s.id}><td data-label="Name"><b>{s.name}</b></td><td data-label="Agent">{s.enrolled ? s.agent_version ?? "enrolled" : <span className="muted">waiting for install</span>}</td>
+                <td data-label="Last seen">{ago(s.last_seen_at)}</td><td data-label="">{canServers && <Reenroll org={org.slug} server={s.id} />}</td></tr>))}
           </tbody></table>) : <p className="muted">No servers yet.</p>}
         {canServers ? <AddServer org={org.slug} /> : <p className="muted">Admins add servers.</p>}
       </section>
@@ -45,10 +45,10 @@ export default async function Overview({ params }: { params: Promise<{ slug: str
       <h2>Projects</h2>
       <section>
         {projects.length > 0 ? (
-          <table><thead><tr><th>App</th><th>Repo</th><th>Server</th><th>Prod branch</th><th>Project id</th><th></th></tr></thead><tbody>
+          <table className="cards"><thead><tr><th>App</th><th>Repo</th><th>Server</th><th>Prod branch</th><th>Project id</th><th></th></tr></thead><tbody>
             {projects.map((p) => (
-              <tr key={p.id}><td>{p.app}</td><td>{p.repo}</td><td>{p.server}</td><td>{p.prod_branch}</td><td><code>{p.id}</code></td>
-                <td>{canProjects && <form action={removeProject}><input type="hidden" name="org" value={org.slug} />
+              <tr key={p.id}><td data-label="App"><b>{p.app}</b></td><td data-label="Repo">{p.repo}</td><td data-label="Server">{p.server}</td><td data-label="Prod branch">{p.prod_branch}</td><td data-label="Project id"><code className="wrap">{p.id}</code></td>
+                <td data-label="">{canProjects && <form action={removeProject}><input type="hidden" name="org" value={org.slug} />
                   <input type="hidden" name="project" value={p.id} /><button className="quiet">Remove</button></form>}</td></tr>))}
           </tbody></table>) : <p className="muted">No projects yet.</p>}
         {canProjects ? <AddProject org={org.slug} servers={servers} /> : <p className="muted">Maintainers add projects.</p>}
@@ -57,10 +57,10 @@ export default async function Overview({ params }: { params: Promise<{ slug: str
       <h2>Recent deploys</h2>
       <section>
         {jobs.length === 0 ? <p className="muted">Nothing yet. Open a pull request in a connected repo.</p> : (
-          <table><thead><tr><th>When</th><th>App</th><th>Environment</th><th>Action</th><th>Tag</th><th>Status</th></tr></thead><tbody>
+          <table className="cards"><thead><tr><th>When</th><th>App</th><th>Environment</th><th>Action</th><th>Tag</th><th>Status</th></tr></thead><tbody>
             {jobs.map((j) => (
-              <tr key={j.id}><td>{ago(j.created_at)}</td><td>{j.app}</td><td>{j.url ? <a href={j.url}>{j.env}</a> : j.env}</td><td>{j.action}</td>
-                <td><code>{j.tag.slice(0, 14)}</code></td><td className={`status-${j.status}`}>{j.status}</td></tr>))}
+              <tr key={j.id}><td data-label="When">{ago(j.created_at)}</td><td data-label="App">{j.app}</td><td data-label="Environment">{j.url ? <a href={j.url}>{j.env}</a> : j.env}</td><td data-label="Action">{j.action}</td>
+                <td data-label="Tag"><code>{j.tag.slice(0, 14)}</code></td><td data-label="Status" className={`status-${j.status}`}>{j.status}</td></tr>))}
           </tbody></table>)}
       </section>
     </>
