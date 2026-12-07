@@ -81,7 +81,7 @@ export default async function Home() {
           <summary>Read the transcript</summary>
           {FILM_TRANSCRIPT.map((s) => (
             <div key={s.title}><h3>{s.title}</h3>{s.lines.map((l) => <p key={l}>{l}</p>)}</div>))}
-          <p className="hint">Product screens in the film show sample data. Narration by a speech synthesiser; music composed for the film.</p>
+          <p className="hint">Product screens in the film show sample data. Narration by an open-source neural voice (Kokoro); music composed for the film.</p>
         </details>
       </section>
 

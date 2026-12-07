@@ -1,12 +1,12 @@
 """WebVTT captions and a transcript from the shared timeline. Long lines are split into cues of at most two rows of
-42 characters, timed in proportion to their words; cues start 0.2 s in (the synthesiser's leading silence)."""
+42 characters, timed in proportion to their words; cues start with the voice (its leading silence is trimmed)."""
 import json, sys, textwrap
 T = json.load(open(sys.argv[1]))
 out_vtt, out_md = sys.argv[2], sys.argv[3]
 def ts(t): return f"{int(t // 3600):02d}:{int(t % 3600 // 60):02d}:{t % 60:06.3f}"
 cues = []
 for l in T["lines"]:
-    start, end = l["start"] + 0.2, l["end"]
+    start, end = l["start"], l["end"]
     words = l["text"].split()
     rows = textwrap.wrap(l["text"], 42)
     chunks = [" ".join(rows[i:i + 2]) for i in range(0, len(rows), 2)]

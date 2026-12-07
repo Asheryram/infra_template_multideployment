@@ -8,11 +8,12 @@
     "studio": "npm run fonts && remotion studio src/index.ts",
     "stills": "npm run fonts && node render.mjs still 130,235,390,525,650,735,815,905 out/still-%f.png",
     "render": "npm run fonts && node render.mjs video out/shiplet.mp4 && ffmpeg -v error -y -ss 4.3 -i out/shiplet.mp4 -frames:v 1 -q:v 3 out/poster.jpg",
-    "film:audio": "cd film-audio && mkdir -p audio/vo && python3 audio/voice.py && python3 timeline.py && python3 audio/score.py && python3 audio/mix.py && python3 audio/check.py && cp timeline.json ../src/film/timeline.json && mkdir -p ../public && cp audio/soundtrack.wav ../public/film-soundtrack.wav",
+    "film:audio": "cd film-audio && bash fetch-voice.sh && mkdir -p audio/vo && KOKORO_DIR=${KOKORO_DIR:-$(cd ../.. && pwd)/tts-models} python3 audio/voice.py && python3 timeline.py && python3 audio/score.py && python3 audio/mix.py && python3 audio/check.py && cp timeline.json ../src/film/timeline.json && mkdir -p ../public && cp audio/soundtrack.wav ../public/film-soundtrack.wav",
     "film:stills": "npm run fonts && mkdir -p out/film && node film-render.mjs stills 6.6,10.6,14.4,26.8,34.2,41.6,44.4,55.6,63.8,70.0,72.9,79.6,84.8,87.6 out/film",
     "film:clip": "npm run fonts && node film-render.mjs clip",
     "film:render": "npm run fonts && mkdir -p out/deliver && node film-render.mjs master out/film-master.mp4",
-    "film:encode": "bash encode.sh"
+    "film:encode": "bash encode.sh",
+    "film:swap-sound": "cd out && for f in deliver/shiplet-film-1080p.mp4:128k deliver/shiplet-film-720p.mp4:112k; do ffmpeg -v error -y -i ${f%%:*} -i ../film-audio/audio/soundtrack.wav -map 0:v -map 1:a -c:v copy -c:a aac -b:a ${f##*:} -movflags +faststart tmp.mp4 && mv tmp.mp4 ${f%%:*}; done && ffmpeg -v error -y -i deliver/shiplet-film-720p.webm -i ../film-audio/audio/soundtrack.wav -map 0:v -map 1:a -c:v copy -c:a libopus -b:a 96k tmp.webm && mv tmp.webm deliver/shiplet-film-720p.webm && python3 ../captions.py ../src/film/timeline.json deliver/shiplet-film.en.vtt deliver/transcript.md"
   },
   "dependencies": {
     "@remotion/bundler": "^4.0.549",

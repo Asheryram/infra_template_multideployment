@@ -1,85 +1,85 @@
 WEBVTT
 
 1
-00:00:01.200 --> 00:00:03.930
+00:00:01.000 --> 00:00:03.790
 Your coding agent just opened a pull
 request.
 
 2
-00:00:04.800 --> 00:00:07.590
+00:00:04.500 --> 00:00:06.720
 The code looks right. The checks are
 green.
 
 3
-00:00:08.600 --> 00:00:10.960
+00:00:08.400 --> 00:00:09.960
 But does the app actually work?
 
 4
-00:00:13.800 --> 00:00:17.270
+00:00:13.780 --> 00:00:17.030
 Meet Shiplet. Every pull request becomes a
 running app.
 
 5
-00:00:19.400 --> 00:00:24.568
+00:00:19.800 --> 00:00:24.436
 Push a change and GitHub builds it.
 Shiplet sends it to your server, and the
 
 6
-00:00:24.568 --> 00:00:26.980
+00:00:24.436 --> 00:00:26.600
 preview link appears on the pull request.
 
 7
-00:00:29.500 --> 00:00:35.196
+00:00:29.300 --> 00:00:34.444
 Your apps and databases run on your own
 server. The agent there only calls out, so
 
 8
-00:00:35.196 --> 00:00:36.620
+00:00:34.444 --> 00:00:35.730
 you open no ports.
 
 9
-00:00:38.500 --> 00:00:43.848
+00:00:38.300 --> 00:00:43.183
 Each pull request gets its own app and its
 own database, apart from production. Close
 
 10
-00:00:43.848 --> 00:00:45.630
+00:00:43.183 --> 00:00:44.810
 it, and it's cleaned up.
 
 11
-00:00:47.500 --> 00:00:52.538
+00:00:47.300 --> 00:00:51.715
 Previews start from data you choose,
 cleaned by your own rules. Secrets are
 
 12
-00:00:52.538 --> 00:00:56.800
+00:00:51.715 --> 00:00:55.450
 encrypted in your browser, and only your
 server can read them.
 
 13
-00:00:58.400 --> 00:01:03.696
+00:00:58.450 --> 00:01:03.802
 Your team signs in to open previews. Share
 a link that expires, or give a coding
 
 14
-00:01:03.696 --> 00:01:05.020
+00:01:03.802 --> 00:01:05.140
 agent its own token.
 
 15
-00:01:06.400 --> 00:01:11.148
+00:01:07.900 --> 00:01:12.135
 When something breaks, the agent reads
 why, pushes a fix, and the preview
 
 16
-00:01:11.148 --> 00:01:13.340
+00:01:12.135 --> 00:01:14.090
 updates. You decide when it ships.
 
 17
-00:01:15.400 --> 00:01:20.200
+00:01:16.300 --> 00:01:20.430
 Merge, and production deploys from main.
 The preview cleans itself up.
 
 18
-00:01:23.200 --> 00:01:26.270
+00:01:23.000 --> 00:01:26.560
 Code. Preview. Review. Ship. Shiplet.
 

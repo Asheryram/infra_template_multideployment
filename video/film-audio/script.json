@@ -1,19 +1,102 @@
 {
-  "voice": "slt",
-  "tempo": 0.9,
-  "note": "text = captions and transcript; say = what the voice reads (spelled for the synthesiser). Only features Shiplet has today.",
+  "voice": "af_heart",
+  "note": "text = captions and transcript; say = what the voice reads. Only features Shiplet has today.",
   "lines": [
-    { "id": "l01", "scene": "problem",  "text": "Your coding agent just opened a pull request.", "say": "Your coding agent just opened a pull request." },
-    { "id": "l02", "scene": "problem",  "text": "The code looks right. The checks are green.", "say": "The code looks right. The checks are green." },
-    { "id": "l03", "scene": "problem",  "text": "But does the app actually work?", "say": "But. Does the app actually work?" },
-    { "id": "l04", "scene": "reveal",   "text": "Meet Shiplet. Every pull request becomes a running app.", "say": "Meet Shiplet. Every pull request becomes a running app." },
-    { "id": "l05", "scene": "pipeline", "text": "Push a change and GitHub builds it. Shiplet sends it to your server, and the preview link appears on the pull request.", "say": "Push a change, and git hub builds it. Shiplet sends it to your server, and the preview link appears on the pull request." },
-    { "id": "l06", "scene": "server",   "text": "Your apps and databases run on your own server. The agent there only calls out, so you open no ports.", "say": "Your apps and databases run on your own server. The agent there only calls out, so you open no ports." },
-    { "id": "l07", "scene": "isolated", "text": "Each pull request gets its own app and its own database, apart from production. Close it, and it's cleaned up.", "say": "Each pull request gets its own app, and its own database, apart from production. Close it, and it is cleaned up." },
-    { "id": "l08", "scene": "data",     "text": "Previews start from data you choose, cleaned by your own rules. Secrets are encrypted in your browser, and only your server can read them.", "say": "Previews start from data you choose, cleaned by your own rules. Secrets are encrypted in your browser, and only your server can read them." },
-    { "id": "l09", "scene": "access",   "text": "Your team signs in to open previews. Share a link that expires, or give a coding agent its own token.", "say": "Your team signs in to open previews. Share a link that expires, or give a coding agent its own token." },
-    { "id": "l10", "scene": "agents",   "text": "When something breaks, the agent reads why, pushes a fix, and the preview updates. You decide when it ships.", "say": "When something breaks, the agent reads why, pushes a fix, and the preview updates. You decide when it ships." },
-    { "id": "l11", "scene": "ship",     "text": "Merge, and production deploys from main. The preview cleans itself up.", "say": "Merge, and production deploys from main. The preview cleans itself up." },
-    { "id": "l12", "scene": "close",    "text": "Code. Preview. Review. Ship. Shiplet.", "say": "Code. Preview. Review. Ship. Shiplet." }
-  ]
+    {
+      "id": "l01",
+      "scene": "problem",
+      "text": "Your coding agent just opened a pull request.",
+      "say": "Your coding agent just opened a pull request."
+    },
+    {
+      "id": "l02",
+      "scene": "problem",
+      "text": "The code looks right. The checks are green.",
+      "say": "The code looks right. The checks are green."
+    },
+    {
+      "id": "l03",
+      "scene": "problem",
+      "text": "But does the app actually work?",
+      "say": "But does the app actually work?"
+    },
+    {
+      "id": "l04",
+      "scene": "reveal",
+      "text": "Meet Shiplet. Every pull request becomes a running app.",
+      "say": "Meet Shiplet. Every pull request becomes a running app."
+    },
+    {
+      "id": "l05",
+      "scene": "pipeline",
+      "text": "Push a change and GitHub builds it. Shiplet sends it to your server, and the preview link appears on the pull request.",
+      "say": "Push a change, and GitHub builds it. Shiplet sends it to your server, and the preview link appears on the pull request."
+    },
+    {
+      "id": "l06",
+      "scene": "server",
+      "text": "Your apps and databases run on your own server. The agent there only calls out, so you open no ports.",
+      "say": "Your apps and databases run on your own server. The agent there only calls out, so you open no ports."
+    },
+    {
+      "id": "l07",
+      "scene": "isolated",
+      "text": "Each pull request gets its own app and its own database, apart from production. Close it, and it's cleaned up.",
+      "say": "Each pull request gets its own app, and its own database, apart from production. Close it, and it's cleaned up."
+    },
+    {
+      "id": "l08",
+      "scene": "data",
+      "text": "Previews start from data you choose, cleaned by your own rules. Secrets are encrypted in your browser, and only your server can read them.",
+      "say": "Previews start from data you choose, cleaned by your own rules. Secrets are encrypted in your browser, and only your server can read them."
+    },
+    {
+      "id": "l09",
+      "scene": "access",
+      "text": "Your team signs in to open previews. Share a link that expires, or give a coding agent its own token.",
+      "say": "Your team signs in to open previews. Share a link that expires, or give a coding agent its own token."
+    },
+    {
+      "id": "l10",
+      "scene": "agents",
+      "text": "When something breaks, the agent reads why, pushes a fix, and the preview updates. You decide when it ships.",
+      "say": "When something breaks, the agent reads why, pushes a fix, and the preview updates. You decide when it ships."
+    },
+    {
+      "id": "l11",
+      "scene": "ship",
+      "text": "Merge, and production deploys from main. The preview cleans itself up.",
+      "say": "Merge, and production deploys from main. The preview cleans itself up."
+    },
+    {
+      "id": "l12",
+      "scene": "close",
+      "text": "Code. Preview. Review. Ship. Shiplet.",
+      "say": "Code. Preview. Review. Ship. Shiplet.",
+      "parts": [
+        [
+          "Code.",
+          0.0
+        ],
+        [
+          "Preview.",
+          0.75
+        ],
+        [
+          "Review.",
+          1.45
+        ],
+        [
+          "Ship.",
+          2.1
+        ],
+        [
+          "Shiplet.",
+          2.8
+        ]
+      ]
+    }
+  ],
+  "engine": "kokoro",
+  "speed": 1.0
 }

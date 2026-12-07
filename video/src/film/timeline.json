@@ -57,73 +57,73 @@
   {
    "id": "l01",
    "start": 1.0,
-   "end": 3.93,
+   "end": 3.79,
    "text": "Your coding agent just opened a pull request."
   },
   {
    "id": "l02",
-   "start": 4.6,
-   "end": 7.59,
+   "start": 4.5,
+   "end": 6.72,
    "text": "The code looks right. The checks are green."
   },
   {
    "id": "l03",
    "start": 8.4,
-   "end": 10.96,
+   "end": 9.96,
    "text": "But does the app actually work?"
   },
   {
    "id": "l04",
-   "start": 13.6,
-   "end": 17.27,
+   "start": 13.78,
+   "end": 17.03,
    "text": "Meet Shiplet. Every pull request becomes a running app."
   },
   {
    "id": "l05",
-   "start": 19.2,
-   "end": 26.98,
+   "start": 19.8,
+   "end": 26.6,
    "text": "Push a change and GitHub builds it. Shiplet sends it to your server, and the preview link appears on the pull request."
   },
   {
    "id": "l06",
    "start": 29.3,
-   "end": 36.62,
+   "end": 35.73,
    "text": "Your apps and databases run on your own server. The agent there only calls out, so you open no ports."
   },
   {
    "id": "l07",
    "start": 38.3,
-   "end": 45.63,
+   "end": 44.81,
    "text": "Each pull request gets its own app and its own database, apart from production. Close it, and it's cleaned up."
   },
   {
    "id": "l08",
    "start": 47.3,
-   "end": 56.8,
+   "end": 55.45,
    "text": "Previews start from data you choose, cleaned by your own rules. Secrets are encrypted in your browser, and only your server can read them."
   },
   {
    "id": "l09",
-   "start": 58.2,
-   "end": 65.02,
+   "start": 58.45,
+   "end": 65.14,
    "text": "Your team signs in to open previews. Share a link that expires, or give a coding agent its own token."
   },
   {
    "id": "l10",
-   "start": 66.2,
-   "end": 73.34,
+   "start": 67.9,
+   "end": 74.09,
    "text": "When something breaks, the agent reads why, pushes a fix, and the preview updates. You decide when it ships."
   },
   {
    "id": "l11",
-   "start": 75.2,
-   "end": 80.2,
+   "start": 76.3,
+   "end": 80.43,
    "text": "Merge, and production deploys from main. The preview cleans itself up."
   },
   {
    "id": "l12",
    "start": 83.0,
-   "end": 86.27,
+   "end": 86.56,
    "text": "Code. Preview. Review. Ship. Shiplet."
   }
  ],
