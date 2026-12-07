@@ -277,8 +277,8 @@ render() {
     render_file "$f" "$T/dynamic/$(basename "${f%.tmpl}")"
   done
   render_file "$P/traefik/dashboard.$dashboard.yml.tmpl" "$T/dynamic/dashboard.yml"
-  if [[ $TLS_MODE == selfsigned ]]; then
-    render_file "$P/traefik/tls.selfsigned.yml.tmpl" "$T/dynamic/tls.yml"
+  if [[ -f $P/traefik/tls.$TLS_MODE.yml.tmpl ]]; then
+    render_file "$P/traefik/tls.$TLS_MODE.yml.tmpl" "$T/dynamic/tls.yml"
   else
     rm -f "$T/dynamic/tls.yml"
   fi

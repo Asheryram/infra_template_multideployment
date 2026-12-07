@@ -1,0 +1,11 @@
+# Default certificate for TLS_MODE=letsencrypt: Traefik obtains the wildcard *.DOMAIN at startup and serves it
+# to every router. Needed because routers set tls=true themselves, and a router with its own tls block ignores
+# the entrypoint's certResolver/domains defaults, so without this nothing ever asks Let's Encrypt for a cert.
+tls:
+  stores:
+    default:
+      defaultGeneratedCert:
+        resolver: le
+        domain:
+          main: "${DOMAIN}"
+          sans: ["*.${DOMAIN}"]
