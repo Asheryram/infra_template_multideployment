@@ -15,7 +15,7 @@ each secret in the browser to that key, so only this server can read it; the con
 """
 import base64, io, json, os, re, shutil, subprocess, sys, tarfile, time, urllib.error, urllib.request
 
-VERSION = "0.4.4"
+VERSION = "0.4.5"
 CP = os.environ.get("INFRA_CONTROL_PLANE", "").rstrip("/")
 KEY_FILE = os.environ.get("INFRA_AGENT_KEY_FILE", "/etc/infra/agent.key")
 CLI = os.environ.get("INFRA_CLI", "/opt/infra/bin/infra")
@@ -24,7 +24,7 @@ DEPLOY_ROOT = os.environ.get("DEPLOY_ROOT", "/srv/deployments")
 ENC_KEY_FILE = os.environ.get("INFRA_AGENT_ENC_KEY_FILE", "/etc/infra/agent-enc.pem")
 INFRA_ENV = os.environ.get("INFRA_ENV_FILE", "/etc/infra/infra.env")
 MANAGED = "# Managed by the control plane (dashboard → project → Variables). Edits here are overwritten.\n"
-SCOPE = re.compile(r"^(common|preview|develop|staging|prod)(\.[a-z0-9]([a-z0-9-]{0,28}[a-z0-9])?)?$")
+SCOPE = re.compile(r"^(common|preview|develop|staging|prod|pr-[1-9][0-9]{0,6})(\.[a-z0-9]([a-z0-9-]{0,28}[a-z0-9])?)?$")
 VAR_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 # Deploy output leaves this server, so credentials are blanked BEFORE it is sent: connection-string passwords and the

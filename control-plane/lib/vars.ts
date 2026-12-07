@@ -1,7 +1,8 @@
 // Environment variables and secrets of a project.
 //
 // Scopes are the files the server already understands (scripts/lib/common.sh runtime_var_files), lowest precedence
-// first: common → <class> → <class>.<service>. Values set in a narrower scope win.
+// first: common → <class> → <class>.<service> → pr-N → pr-N.<service>. Values set in a narrower scope win. A pr-N scope
+// belongs to one pull request's preview only and is removed with it.
 //
 // Who may change what: maintainers manage preview/develop/staging; only admins touch `prod` and `common` (common
 // reaches prod too). Secrets arrive already sealed by the browser to the server's public key: this module checks
@@ -11,12 +12,13 @@ import { pool, q } from "./db";
 import { Denied, atLeast, type Org, type Role } from "./orgs";
 
 export const VAR_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
-export const SCOPE = /^(common|preview|develop|staging|prod)(\.[a-z0-9]([a-z0-9-]{0,28}[a-z0-9])?)?$/;
+export const SCOPE = /^(common|preview|develop|staging|prod|pr-[1-9][0-9]{0,6})(\.[a-z0-9]([a-z0-9-]{0,28}[a-z0-9])?)?$/;
 export const SEALED = /^v1\.[A-Za-z0-9+/]+={0,2}\.[A-Za-z0-9+/]{16}\.[A-Za-z0-9+/]+={0,2}$/;
 // Names the platform sets itself; a variable can't replace them.
 const RESERVED = new Set(["PORT", "PUBLIC_URL", "INFRA_DOMAIN", "IMAGE_TAG", "GIT_BRANCH", "GIT_COMMIT"]);
 
-export const scopeClass = (scope: string) => scope.split(".")[0];
+/** The environment class a scope belongs to: one pull request's scope is a preview scope. */
+export const scopeClass = (scope: string) => { const c = scope.split(".")[0]; return /^pr-\d+$/.test(c) ? "preview" : c; };
 /** The role needed to change variables in a scope. */
 export const roleForScope = (scope: string): Role => (["prod", "common"].includes(scopeClass(scope)) ? "admin" : "maintainer");
 
@@ -37,12 +39,15 @@ export async function listVars(projectId: string) {
     `SELECT v.scope, v.name, v.secret, CASE WHEN v.secret THEN NULL ELSE v.value END AS value, v.key_id,
             u.login AS updated_by, v.updated_at
        FROM project_vars v LEFT JOIN users u ON u.id = v.updated_by
-      WHERE v.project_id = $1 ORDER BY array_position(ARRAY['common','preview','develop','staging','prod'], split_part(v.scope, '.', 1)), v.scope, v.name`,
+      WHERE v.project_id = $1
+      ORDER BY COALESCE(array_position(ARRAY['common','preview','develop','staging','prod'], split_part(v.scope, '.', 1)), 2) * 10
+               + CASE WHEN v.scope LIKE 'pr-%' THEN 5 ELSE 0 END,
+               length(split_part(v.scope, '.', 1)), v.scope, v.name`,
     [projectId]);
 }
 
 function check(org: Org, scope: string, name: string) {
-  if (!SCOPE.test(scope)) throw new Denied(403, "scope: common, preview, develop, staging or prod, optionally .<service>");
+  if (!SCOPE.test(scope)) throw new Denied(403, "scope: common, preview, develop, staging, prod or pr-<number>, optionally .<service>");
   if (!VAR_NAME.test(name)) throw new Denied(403, "name: letters, digits and _, not starting with a digit");
   if (RESERVED.has(name)) throw new Denied(403, `${name} is set by the platform`);
   const need = roleForScope(scope);
@@ -142,4 +147,17 @@ export async function liveEnvs(projectId: string) {
         ORDER BY env, finished_at DESC) last
       WHERE action <> 'destroy'
       ORDER BY env = 'prod' DESC, env`, [projectId]);
+}
+
+/** A preview was removed: its own variables (pr-N, pr-N.<service>) go with it, and the server is told. */
+export async function dropPreviewVars(projectId: string, env: string) {
+  if (!/^pr-[1-9][0-9]{0,6}$/.test(env)) return 0;
+  const [{ n }] = await q<{ n: number }>("SELECT count(*)::int AS n FROM project_vars WHERE project_id = $1 AND (scope = $2 OR scope LIKE $2 || '.%')", [projectId, env]);
+  if (!n) return 0;
+  await write(projectId, async (c) => {
+    await c.query("DELETE FROM project_vars WHERE project_id = $1 AND (scope = $2 OR scope LIKE $2 || '.%')", [projectId, env]);
+    await c.query("INSERT INTO audit (actor, action, detail, org_id) SELECT 'control-plane', 'var:delete', $2, org_id FROM projects WHERE id = $1",
+      [projectId, `${env}: ${n} variable(s) removed with the preview`]);
+  }, "control-plane");
+  return n;
 }

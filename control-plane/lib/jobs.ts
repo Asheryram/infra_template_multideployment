@@ -1,6 +1,6 @@
 import { pool, q } from "./db";
 import { sha256, sameHash } from "./secrets";
-import { varsPayload } from "./vars";
+import { dropPreviewVars, varsPayload } from "./vars";
 
 export const STALE_MINUTES = 30;   // a job running longer than this with no report is failed (agent died mid-job)
 
@@ -58,12 +58,12 @@ export async function reportJob(serverId: string, jobId: string,
   const final = r.status === "succeeded" || r.status === "failed";
   // only a small, structured result is kept (db info: names, states, sizes)
   const result = r.result && typeof r.result === "object" && JSON.stringify(r.result).length < 50_000 ? JSON.stringify(r.result) : null;
-  const rows = await q<{ id: string; params: { upload_url?: string } | null }>(
+  const rows = await q<{ id: string; params: { upload_url?: string } | null; action: string; env: string; project_id: string }>(
     `UPDATE jobs SET output = right($3, 20000), url = COALESCE($4, url), urls = COALESCE($5, urls),
             status = CASE WHEN $6 THEN $7::job_status ELSE status END,
             finished_at = CASE WHEN $6 THEN now() ELSE finished_at END,
             result = COALESCE($8::jsonb, result)
-      WHERE id = $1 AND server_id = $2 AND status = 'running' RETURNING id, params`,
+      WHERE id = $1 AND server_id = $2 AND status = 'running' RETURNING id, params, action, env, project_id`,
     [jobId, serverId, r.output ?? "", r.url ?? null, r.urls ?? null, final, final ? r.status : "running", result]);
   const uploadUrl = rows[0]?.params?.upload_url;
   if (final && uploadUrl) {
@@ -74,6 +74,10 @@ export async function reportJob(serverId: string, jobId: string,
     // the server now has this version of the project's variables on disk
     await q(`UPDATE projects p SET vars_applied = GREATEST(p.vars_applied, j.vars_version)
                FROM jobs j WHERE j.id = $1 AND j.action = 'sync-vars' AND j.vars_version IS NOT NULL AND p.id = j.project_id`, [jobId]);
+  }
+  if (rows.length === 1 && r.status === "succeeded" && rows[0].action === "destroy") {
+    // a closed pull request's own variables go with its preview
+    try { await dropPreviewVars(rows[0].project_id, rows[0].env); } catch (e) { console.error("dropping preview variables", e); }
   }
   return rows.length === 1;
 }

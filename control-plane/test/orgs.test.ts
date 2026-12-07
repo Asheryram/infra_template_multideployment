@@ -36,6 +36,7 @@ before(async () => {
   await c.query(sql("007_preview_access_layers.sql"));
   await c.query(sql("008_members_only_previews.sql"));
   await c.query(sql("009_multi_env_access.sql"));
+  await c.query(sql("010_pr_variables.sql"));
   await c.end();
   db = await import("../lib/db.ts");
   orgs = await import("../lib/orgs.ts");
@@ -339,6 +340,29 @@ test("the agent's delivery report marks the version applied", { skip }, async ()
   assert.equal(p.vars_applied, 1);
   assert.equal(p.vars_version, 2);                                       // still pending: a new delivery is queued
   assert.equal((await db.q("SELECT 1 FROM jobs WHERE project_id = $1 AND status = 'queued'", [a.p.id])).length, 1);
+});
+
+test("one pull request can have its own variables; they go when its preview is removed", { skip }, async () => {
+  const m = await projectWithServer("maintainer");
+  const jobsLib = await import("../lib/jobs.ts");
+  await vars.setPlain(m.org, m.p, m.member, "m", "preview", "VERSION", "1");
+  await vars.setPlain(m.org, m.p, m.member, "m", "pr-12", "VERSION", "2-beta");          // a maintainer may: it's a preview
+  await vars.setPlain(m.org, m.p, m.member, "m", "pr-12.api", "FEATURE_X", "on");
+  await vars.setPlain(m.org, m.p, m.member, "m", "pr-120", "VERSION", "other");           // a different PR, untouched below
+  for (const bad of ["pr-0", "pr-01", "pr-", "pr-12345678", "pr-x", "pr-12.", "PR-12"])
+    assert.equal(await code(vars.setPlain(m.org, m.p, m.member, "m", bad, "X", "1")), 403, bad);
+  await assert.rejects(db.q("INSERT INTO project_vars (project_id, scope, name, secret, value) VALUES ($1, 'pr-0', 'X', false, '1')", [m.p.id]));
+  const scopes = (await vars.listVars(m.p.id)).map((v) => v.scope);
+  assert.deepEqual(scopes.slice(0, 1), ["preview"]);                                     // the shared value lists first
+  // the preview pr-12 is removed: its own variables follow, pr-120's stay, and the server is told
+  await db.q("UPDATE jobs SET status = 'succeeded' WHERE project_id = $1", [m.p.id]);
+  const [d] = await db.q<{ id: string }>(`INSERT INTO jobs (project_id, server_id, action, env, status, claimed_at)
+    VALUES ($1, $2, 'destroy', 'pr-12', 'running', now()) RETURNING id`, [m.p.id, m.p.server_id]);
+  assert.ok(await jobsLib.reportJob(m.p.server_id, d.id, { status: "succeeded", output: "removed" }));
+  assert.deepEqual((await vars.listVars(m.p.id)).map((v) => `${v.scope}/${v.name}`).sort(), ["pr-120/VERSION", "preview/VERSION"]);
+  assert.equal((await db.q("SELECT 1 FROM jobs WHERE project_id = $1 AND action = 'sync-vars' AND status = 'queued'", [m.p.id])).length, 1);
+  const [log] = await db.q<{ detail: string }>("SELECT detail FROM audit WHERE org_id = $1 AND actor = 'control-plane' ORDER BY id DESC LIMIT 1", [m.org.id]);
+  assert.match(log.detail, /pr-12: 2 variable/);
 });
 
 test("server keys must be RSA of at least 3072 bits", { skip }, async () => {

@@ -17,17 +17,18 @@ const ENVS: { v: string; label: string; admin?: boolean }[] = [
   { v: "common", label: "All environments", admin: true },
 ];
 
-type Props = { org: string; project: string; pubkey: string | null; keyId: string | null; isAdmin: boolean; services: string[] };
+type Props = { org: string; project: string; pubkey: string | null; keyId: string | null; isAdmin: boolean; services: string[]; previews?: string[] };
 
 /** Add or replace a variable. A secret is encrypted HERE, in the browser, to the server's public key: the plaintext is
  *  never sent anywhere. Plain variables are sent as they are. */
-export function VariableForm({ org, project, pubkey, keyId, isAdmin, services }: Props) {
+export function VariableForm({ org, project, pubkey, keyId, isAdmin, services, previews = [] }: Props) {
   const [r, action, pending] = useActionState(saveVariable, null);
   const [secret, setSecret] = useState(true);
   const [busy, setBusy] = useState(false);
   const [local, setLocal] = useState<string | null>(null);
   const form = useRef<HTMLFormElement>(null);
   const envs = ENVS.filter((e) => isAdmin || !e.admin);
+  const [target, setTarget] = useState("preview");
 
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -35,6 +36,12 @@ export function VariableForm({ org, project, pubkey, keyId, isAdmin, services }:
     const f = new FormData(e.currentTarget);
     const value = String(f.get("value") ?? "");
     f.delete("value");                                   // never sent for a secret
+    if (String(f.get("env")) === "pr") {
+      const n = String(f.get("pr") ?? "").replace(/^#/, "").trim();
+      if (!/^[1-9][0-9]{0,6}$/.test(n)) return setLocal("Enter the pull request number, e.g. 12.");
+      f.set("env", `pr-${n}`);
+    }
+    f.delete("pr");
     const env = String(f.get("env")), service = String(f.get("service") ?? "").trim(), name = String(f.get("name")).trim();
     if (/[\n\r]/.test(value)) return setLocal("One line only: no line breaks.");
     if (value.includes("'") && value.includes("$")) return setLocal("A value can't contain both ' and $.");
@@ -67,7 +74,13 @@ export function VariableForm({ org, project, pubkey, keyId, isAdmin, services }:
       <label>Value
         {secret ? <input name="value" type="password" autoComplete="new-password" placeholder="hidden after saving" required />
                 : <input name="value" autoComplete="off" spellCheck={false} />}</label>
-      <label>Environment<select name="env" defaultValue="preview">{envs.map((e) => <option key={e.v} value={e.v}>{e.label}</option>)}</select></label>
+      <label>Environment<select name="env" value={target} onChange={(e) => setTarget(e.target.value)}>
+        {envs.map((e) => <option key={e.v} value={e.v}>{e.label}</option>)}
+        <optgroup label="One pull request only">
+          {previews.map((e) => <option key={e} value={e}>Pull request #{e.slice(3)} only</option>)}
+          <option value="pr">Another pull request…</option>
+        </optgroup></select></label>
+      {target === "pr" && <label>Pull request number<input name="pr" inputMode="numeric" placeholder="12" required pattern="#?[1-9][0-9]{0,6}" /></label>}
       {services.length > 1 && (
         <label>Service<select name="service" defaultValue=""><option value="">all services</option>
           {services.map((s) => <option key={s} value={s}>{s}</option>)}</select></label>)}
@@ -77,6 +90,7 @@ export function VariableForm({ org, project, pubkey, keyId, isAdmin, services }:
     <p className="hint">{secret
       ? "Secrets are encrypted in your browser for this project's server only. Nobody can read them back here, not even admins: to change one, save it again."
       : "Plain variables are visible to everyone in the organization. Use a secret for passwords, tokens and keys."}
+      {target.startsWith("pr") && " A pull request's own value overrides the Previews one for that pull request only, and is removed when its preview is."}
       {!isAdmin && " Production and all-environment variables need the admin role."}</p>
     {local && <p className="error" role="alert">{local}</p>}
     <Message r={r} />

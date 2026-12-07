@@ -14,7 +14,7 @@ import { AddPanel, Badge, Card, List, OpenLink, Row, StatusBadge, Tabs, ago, wha
 export const dynamic = "force-dynamic";
 
 const SCOPE_LABEL: Record<string, string> = { common: "All environments", preview: "Previews", develop: "develop", staging: "staging", prod: "Production" };
-const scopeLabel = (scope: string) => { const [c, s] = scope.split("."); return SCOPE_LABEL[c] + (s ? ` · ${s}` : ""); };
+const scopeLabel = (scope: string) => { const [c, s] = scope.split("."); return (SCOPE_LABEL[c] ?? `Pull request #${c.slice(3)} only`) + (s ? ` · ${s}` : ""); };
 const SRC: Record<string, string> = { empty: "empty databases", env: "a copy of", link: "a dump file from a link", url: "a copy of an external Postgres", upload: "an uploaded dump file" };
 
 export default async function ProjectPage({ params, searchParams }: {
@@ -56,7 +56,7 @@ export default async function ProjectPage({ params, searchParams }: {
           </List>
         </Card>)}
 
-      {tab === "variables" && <VariablesTab org={org} p={p} vars={vars} canEdit={canEdit} isAdmin={isAdmin} />}
+      {tab === "variables" && <VariablesTab org={org} p={p} vars={vars} canEdit={canEdit} isAdmin={isAdmin} previews={previews} />}
       {tab === "databases" && <DatabasesTab org={org} p={p} envs={envs} envNames={envNames} canEdit={canEdit} isAdmin={isAdmin} />}
       {tab === "access" && <AccessTab org={org} p={p} envs={envs} previews={previews} isAdmin={isAdmin} />}
       {tab === "activity" && <ActivityTab org={org} p={p} />}
@@ -77,7 +77,7 @@ export default async function ProjectPage({ params, searchParams }: {
 type P = Awaited<ReturnType<typeof projectIn>>;
 type O = Awaited<ReturnType<typeof orgFor>>;
 
-async function VariablesTab({ org, p, vars, canEdit, isAdmin }: { org: O; p: P; vars: Awaited<ReturnType<typeof listVars>>; canEdit: boolean; isAdmin: boolean }) {
+async function VariablesTab({ org, p, vars, canEdit, isAdmin, previews }: { org: O; p: P; vars: Awaited<ReturnType<typeof listVars>>; canEdit: boolean; isAdmin: boolean; previews: string[] }) {
   const stale = vars.filter((v) => v.secret && v.key_id !== p.enc_key_id);
   const pending = p.vars_version > p.vars_applied;
   const scopes = [...new Set(vars.map((v) => v.scope))];
@@ -91,17 +91,19 @@ async function VariablesTab({ org, p, vars, canEdit, isAdmin }: { org: O; p: P; 
         <List>{vars.filter((v) => v.scope === s).map((v) => (
           <Row key={v.name}
             title={<code>{v.name}</code>}
-            badge={v.secret ? <Badge tone={v.key_id !== p.enc_key_id ? "bad" : "idle"}>{v.key_id !== p.enc_key_id ? "re-enter" : "secret"}</Badge> : undefined}
+            badge={<>{v.secret && <Badge tone={v.key_id !== p.enc_key_id ? "bad" : "idle"}>{v.key_id !== p.enc_key_id ? "re-enter" : "secret"}</Badge>}
+              {s.startsWith("pr-") && vars.some((o) => o.name === v.name && o.scope === s.replace(/^pr-\d+/, "preview")) && <Badge tone="busy">overrides Previews</Badge>}</>}
             sub={<>{v.secret ? "hidden" : <code className="wrap">{v.value}</code>} · {v.updated_by ?? "?"}, {ago(v.updated_at)}</>}
             right={atLeast(org.role, roleForScope(v.scope)) ? <DeleteVariable org={org.slug} project={p.id} scope={v.scope} name={v.name} /> : undefined} />))}
         </List>
       </Card>))}
     {canEdit ? (
       <Card><AddPanel label="Add or change a variable" open={vars.length === 0}>
-        <VariableForm org={org.slug} project={p.id} pubkey={p.enc_pubkey} keyId={p.enc_key_id} isAdmin={isAdmin} services={[]} />
+        <VariableForm org={org.slug} project={p.id} pubkey={p.enc_pubkey} keyId={p.enc_key_id} isAdmin={isAdmin} services={[]} previews={previews} />
       </AddPanel>
-        <p className="row-sub">Order, lowest first: the repo&apos;s <code>.infradeploy/env/</code>, All environments, then the environment&apos;s own value.
-          Previews don&apos;t get All-environments values, so production secrets never reach code from a pull request.</p></Card>)
+        <p className="row-sub">Order, lowest first: the repo&apos;s <code>.infradeploy/env/</code>, All environments, the environment&apos;s own value,
+          then one pull request&apos;s own value. Previews don&apos;t get All-environments values, so production secrets never reach code from a pull request.
+          A pull request&apos;s own variables are removed when its preview is.</p></Card>)
       : <p className="empty">Maintainers manage variables.</p>}
   </>);
 }

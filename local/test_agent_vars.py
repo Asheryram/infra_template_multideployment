@@ -62,7 +62,13 @@ class AgentVars(unittest.TestCase):
             {"scope": "prod", "name": "LOG_LEVEL", "secret": False, "value": "info"},
             {"scope": "preview", "name": "GREETING", "secret": False, "value": "it's $HOME"},   # ' and $ → refused
             {"scope": "preview", "name": "NOTE", "secret": False, "value": "it's fine"},
+            {"scope": "pr-12", "name": "VERSION", "secret": False, "value": "2-beta"},           # one pull request only
+            self.secret("pr-12.api", "FEATURE_KEY", "k"),
+            {"scope": "pr-0", "name": "X", "secret": False, "value": "1"},                       # not a PR number → skipped
         ]), self.priv, self.key_id)
+        self.assertIn("VERSION='2-beta'", self.read("pr-12"))
+        self.assertIn("FEATURE_KEY='k'", self.read("pr-12.api"))
+        self.assertFalse(os.path.exists(os.path.join(SECRETS, "shop", "pr-0.env")))
         prod = self.read("prod")
         self.assertTrue(prod.startswith(agent.MANAGED))
         self.assertIn("STRIPE_KEY='sk_live_$abc'", prod)                    # literal: $ not expanded by compose

@@ -392,3 +392,5 @@ div.tile.tile-new { border: 1px dashed var(--rope); border-radius: 16px; padding
   background: rgba(9, 20, 37, .4); }
 div.tile.tile-new:has(details[open]) { grid-column: 1 / -1; display: block; }
 div.tile.tile-new details.add { margin: 0; width: 100%; }
+/* a checkbox inside a stacked phone form keeps its size, next to its label */
+form.row label.check input { width: 20px; flex: 0 0 20px; }
