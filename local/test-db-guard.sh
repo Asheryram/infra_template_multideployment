@@ -5,6 +5,7 @@
 set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd); T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 pass=0; fail=0; ok(){ echo "PASS $1"; pass=$((pass+1)); }; bad(){ echo "FAIL $1"; fail=$((fail+1)); }
+# shellcheck disable=SC2034  # read by the sourced db_guard
 DEPLOY_ROOT=$T/srv PREVIEW_DB_MAX_MB=100 DISK_MIN_FREE_PCT=10 PG_CONTAINER=pg
 log() { echo "log: $*" >> "$T/log"; }; die() { echo "die: $*"; exit 1; }
 # shellcheck disable=SC1090,SC2034

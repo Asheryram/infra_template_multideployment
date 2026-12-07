@@ -39,6 +39,7 @@ before(async () => {
   await c.query(sql("010_pr_variables.sql"));
   await c.query(sql("011_tracked_branches.sql"));
   await c.query(sql("012_server_metrics.sql"));
+  await c.query(sql("013_repo_lookup_pull_token.sql"));
   await c.end();
   db = await import("../lib/db.ts");
   orgs = await import("../lib/orgs.ts");
@@ -365,6 +366,31 @@ test("one pull request can have its own variables; they go when its preview is r
   assert.equal((await db.q("SELECT 1 FROM jobs WHERE project_id = $1 AND action = 'sync-vars' AND status = 'queued'", [m.p.id])).length, 1);
   const [log] = await db.q<{ detail: string }>("SELECT detail FROM audit WHERE org_id = $1 AND actor = 'control-plane' ORDER BY id DESC LIMIT 1", [m.org.id]);
   assert.match(log.detail, /pr-12: 2 variable/);
+});
+
+test("a workflow finds its project by repository and app; a pull token lives only until the agent claims the job", { skip }, async () => {
+  const rp = await import("../lib/repo-project.ts");
+  const jobsLib = await import("../lib/jobs.ts");
+  const a = await projectWithServer("admin");
+  await db.q("UPDATE projects SET repo = 'Lookup/Shop' WHERE id = $1", [a.p.id]);
+  const found = await rp.projectForRepo("lookup/SHOP", { app: "shop" });                // GitHub names are case-insensitive
+  assert.ok(!Array.isArray(found) && found.id === a.p.id);
+  assert.deepEqual(((await rp.projectForRepo("evil/fork", { app: "shop" })) as [number, string])[0], 403);
+  assert.deepEqual(((await rp.projectForRepo("Lookup/Shop", { app: "nope" })) as [number, string])[0], 403);
+  assert.deepEqual(((await rp.projectForRepo("Lookup/Shop", { app: "Bad Name" })) as [number, string])[0], 400);
+  assert.deepEqual(((await rp.projectForRepo("evil/fork", { project: a.p.id })) as [number, string])[0], 403);   // the id doesn't help another repo
+  const b = await projectWithServer("admin");                                           // the same repo + app on a second server
+  await db.q("UPDATE projects SET repo = 'Lookup/Shop' WHERE id = $1", [b.p.id]);
+  assert.deepEqual(((await rp.projectForRepo("Lookup/Shop", { app: "shop" })) as [number, string])[0], 409);
+  assert.ok(!Array.isArray(await rp.projectForRepo("Lookup/Shop", { project: b.p.id })));   // INFRA_PROJECT_ID settles it
+  assert.equal(rp.pullToken("ghs_" + "x".repeat(36)), "ghs_" + "x".repeat(36));
+  for (const bad of ["", "ghs_short", "Bearer ghs_xxxxxxxxxxxxxxxxxxxxxxxxx", "ghs_" + "x".repeat(30) + ";rm", 42]) assert.equal(rp.pullToken(bad), null);
+  await db.q(`INSERT INTO jobs (project_id, server_id, action, env, tag, bundle, pull_token) VALUES ($1, $2, 'deploy', 'pr-1', 't', 'eA==', $3)`,
+    [a.p.id, a.p.server_id, "ghs_" + "y".repeat(36)]);
+  const job = await jobsLib.claimJob(a.p.server_id);
+  assert.equal(job.pull_token, "ghs_" + "y".repeat(36));                                // handed to the agent once…
+  const [row] = await db.q<{ pull_token: string | null }>("SELECT pull_token FROM jobs WHERE id = $1", [job.id]);
+  assert.equal(row.pull_token, null);                                                    // …and gone from the database
 });
 
 test("server keys must be RSA of at least 3072 bits", { skip }, async () => {

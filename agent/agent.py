@@ -13,9 +13,9 @@ Environment:
 Secrets: on first start the agent makes an RSA-3072 key pair and publishes the public half. The dashboard encrypts
 each secret in the browser to that key, so only this server can read it; the control plane stores ciphertext.
 """
-import base64, io, json, os, re, shutil, subprocess, sys, tarfile, threading, time, urllib.error, urllib.request
+import base64, io, json, os, re, shutil, subprocess, sys, tarfile, tempfile, threading, time, urllib.error, urllib.request
 
-VERSION = "0.4.8"
+VERSION = "0.4.9"
 CP = os.environ.get("INFRA_CONTROL_PLANE", "").rstrip("/")
 KEY_FILE = os.environ.get("INFRA_AGENT_KEY_FILE", "/etc/infra/agent.key")
 CLI = os.environ.get("INFRA_CLI", "/opt/infra/bin/infra")
@@ -775,10 +775,30 @@ def setup_encryption(key):
     return None
 
 
+PULL_TOKEN = re.compile(r"^(ghs|ghp|github_pat)_[A-Za-z0-9_]{16,250}$")
+
+
+def pull_login(token):
+    """A throwaway Docker config logged in to ghcr.io with the workflow's own short-lived token, so this one deploy can
+    pull a private image. Returns its directory (remove it afterwards), or None. Never fatal: a public image needs none,
+    and a failed pull falls back to the image already on the server."""
+    if not token or not PULL_TOKEN.match(token):
+        return None
+    d = tempfile.mkdtemp(prefix="pull-", dir=os.path.join(STATE, "incoming"))
+    os.chmod(d, 0o700)
+    p = subprocess.run(["docker", "login", "ghcr.io", "-u", "x-access-token", "--password-stdin"], input=token, text=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=dict(os.environ, DOCKER_CONFIG=d), timeout=60)
+    if p.returncode != 0:
+        log("could not log in to ghcr.io with the workflow's token; pulling without it")
+        shutil.rmtree(d, ignore_errors=True)
+        return None
+    return d
+
+
 def run(job, key, enc=None):
     jid = job["id"]
     log(f"job {jid}: {job['action']} {job['app']}/{job['env']}")
-    workdir = None
+    workdir = pulldir = None
     try:
         if job["action"] == "db":
             raise _Done(run_db(job, enc))
@@ -793,8 +813,11 @@ def run(job, key, enc=None):
             apply_settings(job["app"], job["settings"].get("auto_create") or [], job["settings"].get("preview_access"))
         argv, workdir = command_for(job)
         out, last = [], 0.0
-        p = subprocess.Popen([CLI, *argv], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                             env=dict(os.environ, INFRA_ACTOR=f"control-plane:{job.get('repo', '')}"))
+        env = dict(os.environ, INFRA_ACTOR=f"control-plane:{job.get('repo', '')}")
+        pulldir = pull_login(job.get("pull_token")) if job["action"] == "deploy" else None
+        if pulldir:
+            env["DOCKER_CONFIG"] = pulldir
+        p = subprocess.Popen([CLI, *argv], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
         for line in p.stdout:
             out.append(redact(ANSI.sub("", line)))
             if time.time() - last > 5:            # stream progress so the PR can show it and the job isn't "stale"
@@ -818,6 +841,8 @@ def run(job, key, enc=None):
     finally:
         if workdir:
             shutil.rmtree(workdir, ignore_errors=True)
+        if pulldir:
+            shutil.rmtree(pulldir, ignore_errors=True)       # the login goes with the deploy
     for attempt in range(5):
         try:
             call("POST", f"/api/v1/agent/jobs/{jid}", result, key)

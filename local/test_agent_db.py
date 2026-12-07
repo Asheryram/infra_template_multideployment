@@ -176,5 +176,32 @@ esac
     def test_unreadable_status_is_simply_left_out(self):
         self.assertIsNone(agent.db_status("shop", "nope-env"))       # the CLI fails: no status, no error
 
+
+class PullToken(unittest.TestCase):
+    """The workflow's token logs in a throwaway Docker config, through stdin, never the command line."""
+
+    def setUp(self):
+        self.bin = os.path.join(TMP, "bin"); os.makedirs(self.bin, exist_ok=True)
+        with open(os.path.join(self.bin, "docker"), "w") as f:
+            f.write('#!/bin/sh\necho "argv=$* config=$DOCKER_CONFIG stdin=$(cat)" >> "%s/docker.calls"\n[ "$4" = x-access-token ] || exit 1\n' % TMP)
+        os.chmod(os.path.join(self.bin, "docker"), 0o755)
+        self.path = os.environ["PATH"]; os.environ["PATH"] = self.bin + ":" + self.path
+
+    def tearDown(self):
+        os.environ["PATH"] = self.path
+
+    def test_login_is_private_and_scoped(self):
+        tok = "ghs_" + "a" * 36
+        d = agent.pull_login(tok)
+        self.assertTrue(d and os.path.isdir(d))
+        self.assertEqual(os.stat(d).st_mode & 0o777, 0o700)
+        with open(os.path.join(TMP, "docker.calls")) as f:
+            call = f.read().splitlines()[-1]
+        self.assertIn(f"config={d}", call)
+        self.assertIn(f"stdin={tok}", call)
+        self.assertNotIn(tok, call.split(" config=")[0])                # not in argv
+        self.assertIsNone(agent.pull_login("not-a-github-token"))
+        self.assertIsNone(agent.pull_login(None))
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

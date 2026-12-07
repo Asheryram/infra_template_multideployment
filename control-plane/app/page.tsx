@@ -66,7 +66,8 @@ export default async function Home() {
             filled from data you choose. Your coding agents open the PRs; you click the link, use the change, and merge
             when it works.</p>
           <SignIn />
-          <p className="l-note">Access is by invitation: your administrator adds your GitHub username to your team.</p>
+          <p className="l-note">Access is by invitation: your administrator adds your GitHub username to your team.
+            {" "}<a href="/docs">Read the guide</a>.</p>
         </div>
         <PullRequest />
       </section>

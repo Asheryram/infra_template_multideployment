@@ -137,3 +137,15 @@ export function RemoveProject({ org, project, app }: { org: string; project: str
       <button className="danger-solid small" disabled={typed !== app}>Remove project</button>
     </form>);
 }
+
+/** A file to paste, with a copy button. */
+export function CopyBlock({ name, text }: { name: string; text: string }) {
+  const [done, setDone] = useState(false);
+  return (<div className="copyblock">
+    <div className="copyblock-head"><code>{name}</code>
+      <button type="button" className="small quiet-btn" onClick={async () => {
+        try { await navigator.clipboard.writeText(text); setDone(true); setTimeout(() => setDone(false), 1500); } catch { /* select it by hand */ }
+      }}>{done ? "Copied" : "Copy"}</button></div>
+    <pre>{text}</pre>
+  </div>);
+}

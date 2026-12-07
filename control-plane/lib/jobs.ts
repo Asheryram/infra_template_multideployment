@@ -30,13 +30,13 @@ export async function claimJob(serverId: string) {
   try {
     await c.query("BEGIN");
     const r = await c.query(
-      `SELECT j.id, j.project_id, j.action, j.env, j.tag, j.branch, j.commit_sha, j.bundle, j.params, j.requested_by, p.app, p.repo,
+      `SELECT j.id, j.project_id, j.action, j.env, j.tag, j.branch, j.commit_sha, j.bundle, j.params, j.requested_by, j.pull_token, p.app, p.repo,
               json_build_object('auto_create', string_to_array(NULLIF(p.auto_create, ''), ','), 'preview_access', p.preview_access) AS settings
          FROM jobs j JOIN projects p ON p.id = j.project_id
         WHERE j.server_id = $1 AND j.status = 'queued'
         ORDER BY j.created_at LIMIT 1 FOR UPDATE OF j SKIP LOCKED`, [serverId]);
     const job = r.rows[0];
-    if (job) await c.query("UPDATE jobs SET status = 'running', claimed_at = now(), bundle = NULL WHERE id = $1", [job.id]);
+    if (job) await c.query("UPDATE jobs SET status = 'running', claimed_at = now(), bundle = NULL, pull_token = NULL WHERE id = $1", [job.id]);
     await c.query("COMMIT");
     if (job?.action === "sync-vars") {
       // the project's variables as they are NOW (secrets still sealed to this server's key)

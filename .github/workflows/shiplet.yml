@@ -1,0 +1,145 @@
+# Reusable: the whole Shiplet pipeline for an app repo, in one call. The repo's own workflow is ~15 lines
+# (see https://shiplet.yramz.site/docs, or the project's Setup tab in the dashboard):
+#
+#   on: pull_request (opened, synchronize, reopened, closed) and push to every branch
+#   permissions: contents: read, packages: write, id-token: write, pull-requests: write
+#   jobs: shiplet: uses: Asheryram/infra_template_multideployment/.github/workflows/shiplet.yml@saas
+#                  with: control-plane: https://shiplet.yramz.site
+#
+# What it does:
+#   1. plan     asks Shiplet whether this run deploys, and where (the project's Settings → What deploys decides);
+#               untracked branches stop here, in seconds, without building anything
+#   2. build    builds and pushes every service in .infradeploy/infra.yml to its `image:` (tag sha-<commit>)
+#   3. deploy   deploys that tag; on a pull request, comments the preview URL (or the reason it failed)
+#   4. destroy  when a pull request closes, removes its preview, database and PR-only variables
+# Private images work: the deploy hands the server this run's own GitHub token, for that one pull only.
+# Pull requests from forks never deploy (GitHub doesn't give them the identity token).
+name: shiplet
+
+on:
+  workflow_call:
+    inputs:
+      control-plane:
+        type: string
+        required: true
+      manifest-dir:
+        type: string
+        default: .infradeploy
+
+jobs:
+  plan:
+    if: >-
+      github.event.action != 'closed' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    permissions:
+      contents: read
+      id-token: write
+    uses: Asheryram/infra_template_multideployment/.github/workflows/plan-saas.yml@saas
+    with:
+      control-plane: ${{ inputs.control-plane }}
+      manifest-dir: ${{ inputs.manifest-dir }}
+
+  services:
+    needs: plan
+    if: needs.plan.outputs.deploy == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.read.outputs.matrix }}
+      tag: ${{ steps.read.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          sparse-checkout: ${{ inputs.manifest-dir }}
+      - id: read
+        env:
+          MANIFEST: ${{ inputs.manifest-dir }}/infra.yml
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          # every service with an image: what to build, and from where
+          python3 -c 'import yaml' 2>/dev/null || pip install --quiet pyyaml
+          matrix=$(python3 - "$MANIFEST" <<'PY'
+          import json, re, sys, yaml
+          doc = yaml.safe_load(open(sys.argv[1])) or {}
+          out, bad = [], []
+          for name, svc in (doc.get("services") or {}).items():
+              if not isinstance(svc, dict) or not svc.get("image"):
+                  continue
+              image, ctx = str(svc["image"]).lower(), str(svc.get("build_context") or ".")
+              if not re.fullmatch(r"[a-z0-9.-]+(:[0-9]+)?/[a-z0-9._/-]+", image):
+                  bad.append(image)
+              out.append({"service": name, "image": image, "context": ctx,
+                          "dockerfile": str(svc.get("dockerfile") or ctx.rstrip("/") + "/Dockerfile")})
+          for b in bad:
+              print(f"::error::'{b}' is not an image name without a tag (e.g. ghcr.io/you/app)", file=sys.stderr)
+          if bad or not out:
+              sys.exit("no buildable services" if not out else 1)
+          print(json.dumps(out))
+          PY
+          )
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "tag=sha-${SHA:0:12}" >> "$GITHUB_OUTPUT"
+          jq -r '"Building: " + ([.[] | .service] | join(", "))' <<< "$matrix"
+
+  build:
+    needs: services
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: true
+      matrix:
+        include: ${{ fromJSON(needs.services.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          push: true
+          tags: ${{ matrix.image }}:${{ needs.services.outputs.tag }}
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+
+  deploy:
+    needs: [plan, services, build]
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+      packages: read           # the server pulls a private image with this run's token
+    uses: Asheryram/infra_template_multideployment/.github/workflows/deploy-saas.yml@saas
+    with:
+      action: deploy
+      env-name: ${{ needs.plan.outputs.env-name }}
+      tag: ${{ needs.services.outputs.tag }}
+      control-plane: ${{ inputs.control-plane }}
+      manifest-dir: ${{ inputs.manifest-dir }}
+      private-image: true
+
+  destroy:
+    if: >-
+      github.event_name == 'pull_request' && github.event.action == 'closed' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+    uses: Asheryram/infra_template_multideployment/.github/workflows/deploy-saas.yml@saas
+    with:
+      action: destroy
+      env-name: pr-${{ github.event.pull_request.number }}
+      control-plane: ${{ inputs.control-plane }}
+      manifest-dir: ${{ inputs.manifest-dir }}

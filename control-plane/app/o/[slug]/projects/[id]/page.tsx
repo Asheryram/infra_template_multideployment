@@ -6,7 +6,8 @@ import { CAN, Denied, atLeast, orgFor } from "@/lib/orgs";
 import { listVars, liveEnvs, projectIn, roleForScope } from "@/lib/vars";
 import { lastInfo, previewData, roleFor } from "@/lib/databases";
 import { listAgentTokens, listGroups, listGuestLinks, previewGroups } from "@/lib/access";
-import { DeleteVariable, Destroy, Redeploy, RemoveProject, VariableForm } from "./forms";
+import { CopyBlock, DeleteVariable, Destroy, Redeploy, RemoveProject, VariableForm } from "./forms";
+import { AGENTS_MD, INFRA_YML, WORKFLOW_YML, cpUrl, fill } from "@/lib/starter";
 import { AutoCreate, EnvDatabases, PreviewDataForm, Rebuild } from "./db-forms";
 import { AgentTokens, GuestLinks, MembersAccess } from "../../access-forms";
 import { EditTracking } from "../../forms";
@@ -34,7 +35,7 @@ export default async function ProjectPage({ params, searchParams }: {
   const org = await orgFor(u.id, slug);
   let p;
   try { p = await projectIn(org, id); } catch (e) { if (e instanceof Denied) notFound(); throw e; }
-  const tab = ["environments", "variables", "databases", "access", "activity", "settings"].includes(rawTab ?? "") ? rawTab! : "environments";
+  const tab = ["environments", "variables", "databases", "access", "activity", "setup", "settings"].includes(rawTab ?? "") ? rawTab! : "environments";
   const base = `/o/${org.slug}/projects/${p.id}`;
   const isAdmin = atLeast(org.role, "admin"), canEdit = atLeast(org.role, "maintainer");
   const [envs, vars] = await Promise.all([liveEnvs(p.id), listVars(p.id)]);
@@ -48,11 +49,12 @@ export default async function ProjectPage({ params, searchParams }: {
         <p><a href={`https://github.com/${p.repo}`}>{p.repo}</a> on {p.server}. {tracks(p)}</p>
       </div>
       <Tabs base={base} current={tab} tabs={[["environments", "Environments", envs.length], ["variables", "Variables", vars.length],
-        ["databases", "Databases"], ["access", "Access"], ["activity", "Activity"], ["settings", "Settings"]]} />
+        ["databases", "Databases"], ["access", "Access"], ["activity", "Activity"], ["setup", "Setup"], ["settings", "Settings"]]} />
 
       {tab === "environments" && (
         <Card title="Running now">
-          <List empty={<>Nothing running yet. {p.previews ? "Open a pull request" : ""}{p.previews && p.prod_branch ? " or " : ""}{p.prod_branch ? <>push to <code>{p.prod_branch}</code></> : ""}.</>}>
+          <List empty={<>Nothing running yet. {p.previews ? "Open a pull request" : ""}{p.previews && p.prod_branch ? " or " : ""}{p.prod_branch ? <>push to <code>{p.prod_branch}</code></> : ""}.
+            {" "}First time? <Link href={`${base}?tab=setup`}>Set up the repository</Link>.</>}>
             {envs.map((e) => (
               <Row key={e.env}
                 title={e.env}
@@ -69,17 +71,11 @@ export default async function ProjectPage({ params, searchParams }: {
       {tab === "databases" && <DatabasesTab org={org} p={p} envs={envs} envNames={envNames} canEdit={canEdit} isAdmin={isAdmin} />}
       {tab === "access" && <AccessTab org={org} p={p} envs={envs} previews={previews} isAdmin={isAdmin} />}
       {tab === "activity" && <ActivityTab org={org} p={p} />}
+      {tab === "setup" && <SetupTab org={org} p={p} />}
       {tab === "settings" && (<>
         <Card title="What deploys">
           {isAdmin ? <EditTracking org={org.slug} project={p.id} t={p} />
             : <><p>{tracks(p)}</p><p className="row-sub">Admins change this.</p></>}
-        </Card>
-        <Card title="Connect the repository">
-          <p className="row-sub">In <a href={`https://github.com/${p.repo}/settings/variables/actions`}>{p.repo} → Settings → Variables → Actions</a>,
-            add these two repository <b>variables</b> (not secrets: GitHub proves the repo itself):</p>
-          <pre>{`INFRA_CONTROL_PLANE=${process.env.PUBLIC_URL ?? ""}\nINFRA_PROJECT_ID=${p.id}`}</pre>
-          <p className="row-sub">The repo&apos;s workflow should run on pushes to every branch and start with the <code>plan-saas.yml</code> step:
-            Shiplet answers whether to deploy, and where, from the settings above.</p>
         </Card>
         {canEdit && <Card title="Remove project">
           <p className="row-sub">Stops deploys from {p.repo}. Environments already running on {p.server} keep running.</p>
@@ -158,6 +154,46 @@ async function DatabasesTab({ org, p, envs, envNames, canEdit, isAdmin }: {
     <Card title="Create databases automatically">
       <p className="row-sub">On deploy, a missing database is created from the preview data, or empty. Never for production.</p>
       {canEdit ? <AutoCreate org={org.slug} project={p.id} current={p.auto_create.split(",").filter(Boolean)} /> : <p>{p.auto_create || "none"}</p>}
+    </Card>
+  </>);
+}
+
+/** Getting a repository deploying: the steps (ticked off as they happen) and the files, filled in for this project. */
+async function SetupTab({ org, p }: { org: O; p: P }) {
+  const [s] = await q<{ asked: boolean; preview: boolean; branch: boolean }>(
+    `SELECT EXISTS (SELECT 1 FROM jobs WHERE project_id = $1 AND requested_by LIKE 'repo:%') AS asked,
+            EXISTS (SELECT 1 FROM jobs WHERE project_id = $1 AND action = 'deploy' AND env LIKE 'pr-%' AND status = 'succeeded') AS preview,
+            EXISTS (SELECT 1 FROM jobs WHERE project_id = $1 AND action = 'deploy' AND env NOT LIKE 'pr-%' AND status = 'succeeded') AS branch`, [p.id]);
+  const owner = p.repo.split("/")[0], v = { app: p.app, owner };
+  const steps: [boolean, React.ReactNode][] = [
+    [true, <>Project added: app <code>{p.app}</code>, repository <code>{p.repo}</code>, server {p.server}.</>],
+    [s.asked, <>The two files are in the repository and its workflow has reached Shiplet.</>],
+    [s.preview, p.previews ? <>A pull request got its preview.</> : <>Previews are off (Settings).</>],
+    [s.branch, p.prod_branch ? <>A push to <code>{p.prod_branch}</code> deployed production.</> : <>No branch deploys yet (Settings → What deploys).</>],
+  ];
+  return (<>
+    <Card title="Steps">
+      <ol className="steps">{steps.map(([done, text], i) => <li key={i} className={done ? "done" : ""}><span>{text}</span></li>)}</ol>
+    </Card>
+    <Card title="1. Add the files">
+      <p>In a terminal, inside the repository (it writes the files below, filled in for this project, and nothing else):</p>
+      <CopyBlock name="terminal" text={`curl -fsSL ${cpUrl()}/init.sh | bash -s -- --app ${p.app}`} />
+      <p className="row-sub">Or copy them by hand:</p>
+      <CopyBlock name=".infradeploy/infra.yml" text={fill(INFRA_YML, v)} />
+      <CopyBlock name=".github/workflows/shiplet.yml" text={fill(WORKFLOW_YML, v)} />
+      <details className="panel"><summary>AGENTS.md section, for coding agents</summary><CopyBlock name="AGENTS.md" text={fill(AGENTS_MD, v)} /></details>
+    </Card>
+    <Card title="2. Check three things">
+      <ul className="plain checks-list">
+        <li><b>A Dockerfile</b> at the repository root builds and runs the app. <Link href="/docs#dockerfile">Examples</Link></li>
+        <li><b>port</b> in <code>infra.yml</code> is the port the app listens on, and <b>health_path</b> answers 200 once it&apos;s up.</li>
+        <li>In GitHub, <b>Settings → Actions → General → Workflow permissions</b> allows read and write (the default on new repositories).</li>
+      </ul>
+    </Card>
+    <Card title="3. Push and open a pull request">
+      <p>Commit the files and open a pull request. Within a few minutes a comment on it links the preview, or says what to fix.
+        No repository variables or secrets are needed: GitHub proves to Shiplet which repository is asking.</p>
+      <p className="row-sub">Full guide: <Link href="/docs">{cpUrl().replace(/^https:\/\//, "")}/docs</Link></p>
     </Card>
   </>);
 }

@@ -1,7 +1,11 @@
 # Reusable: deploy or destroy one environment through the HOSTED CONTROL PLANE (SaaS mode).
 # No secrets: the repo proves who it is with GitHub's own OIDC token, and the control plane only accepts it for the
-# project registered with this exact repository. Set two Actions *variables* (Settings → Secrets and variables →
-# Actions → Variables): INFRA_CONTROL_PLANE (https://…) and INFRA_PROJECT_ID (from the dashboard).
+# project registered with this exact repository. The control plane URL comes from the `control-plane` input or the
+# INFRA_CONTROL_PLANE variable; the project from INFRA_PROJECT_ID if set, otherwise from this repo + the app name in
+# infra.yml. With `private-image: true` the run's own GitHub token goes along, so the server can pull a private image
+# for this deploy (the calling job must grant `packages: read`); it is wiped when the server picks the job up.
+# The job's permissions are inherited from the calling job (it needs id-token: write, contents: read,
+# pull-requests: write).
 name: deploy-saas
 
 on:
@@ -22,6 +26,12 @@ on:
       manifest-dir:
         type: string
         default: .infradeploy
+      control-plane:
+        type: string
+        default: ""
+      private-image:
+        type: boolean
+        default: false
     outputs:
       url:
         value: ${{ jobs.deploy.outputs.url }}
@@ -32,10 +42,6 @@ jobs:
     concurrency:
       group: infra-${{ github.repository }}-${{ inputs.manifest-dir }}-${{ inputs.env-name }}
       cancel-in-progress: false
-    permissions:
-      contents: read
-      id-token: write          # lets the job ask GitHub for a token that says "this is <owner/repo>"
-      pull-requests: write
     outputs:
       url: ${{ steps.send.outputs.url }}
     steps:
@@ -46,8 +52,9 @@ jobs:
 
       - id: send
         env:
-          CP: ${{ vars.INFRA_CONTROL_PLANE }}
+          CP: ${{ inputs.control-plane || vars.INFRA_CONTROL_PLANE }}
           PROJECT: ${{ vars.INFRA_PROJECT_ID }}
+          PULL_TOKEN: ${{ inputs.private-image && inputs.action == 'deploy' && github.token || '' }}
           ACTION: ${{ inputs.action }}
           ENV_NAME: ${{ inputs.env-name }}
           TAG: ${{ inputs.tag }}
@@ -56,7 +63,7 @@ jobs:
           MANIFEST_DIR: ${{ inputs.manifest-dir }}
         run: |
           set -euo pipefail
-          [[ $CP == https://* && -n $PROJECT ]] || { echo "::error::set the INFRA_CONTROL_PLANE and INFRA_PROJECT_ID repository variables"; exit 1; }
+          [[ $CP == https://* ]] || { echo "::error::no control plane: pass the control-plane input (or set the INFRA_CONTROL_PLANE variable)"; exit 1; }
           CP=${CP%/}
           redact() { sed -E 's#(postgres(ql)?|redis|amqp|mysql)://[^@/[:space:]]+@#\1://***@#g;
                              s#([A-Za-z0-9_]*(SECRET|TOKEN|PASSWORD|PASSWD|KEY|CREDENTIALS?)[A-Za-z0-9_]*[=:][[:space:]]*)[^[:space:]]+#\1***#Ig'; }
@@ -71,12 +78,15 @@ jobs:
           echo "app=$app" >> "$GITHUB_OUTPUT"
           bundle=""
           [[ $ACTION != deploy ]] || bundle=$(tar -C "$MANIFEST_DIR" -czf - . | base64 -w0)
-          jq -n --arg project "$PROJECT" --arg action "$ACTION" --arg env "$ENV_NAME" --arg tag "$TAG" \
-                --arg branch "$BRANCH" --arg commit "$COMMIT" --arg bundle "$bundle" \
-                '{project:$project, action:$action, env:$env, tag:$tag, branch:$branch, commit:$commit, bundle:$bundle}' > req.json
+          jq -n --arg project "$PROJECT" --arg app "$app" --arg action "$ACTION" --arg env "$ENV_NAME" --arg tag "$TAG" \
+                --arg branch "$BRANCH" --arg commit "$COMMIT" --arg bundle "$bundle" --arg pull "$PULL_TOKEN" \
+                '{action:$action, env:$env, tag:$tag, branch:$branch, commit:$commit, bundle:$bundle}
+                 + (if $project != "" then {project:$project} else {app:$app} end)
+                 + (if $pull != "" then {pull_token:$pull} else {} end)' > req.json
           code=$(curl -sS -o resp.json -w '%{http_code}' -X POST "$CP/api/v1/deploy" \
                    -H "Authorization: Bearer $(token)" -H 'Content-Type: application/json' --data-binary @req.json)
           [[ $code == 202 ]] || failed "The control plane rejected the request (HTTP $code)." "$(cat resp.json)"
+          rm -f req.json                          # it held the pull token
           job=$(jq -r .job resp.json); echo "job $job queued"
           for _ in $(seq 1 180); do
             sleep 5

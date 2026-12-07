@@ -39,9 +39,14 @@ grep -q "deploy --manifest $E2E_DIR/state/incoming/cp-$JOB --env pr-7 --tag sha-
 [[ ! -d state/incoming/cp-$JOB ]] && ok "bundle removed after the job" || bad "bundle left behind"
 [[ -z $($P -c "SELECT bundle FROM jobs WHERE id='$JOB'") ]] && ok "bundle not kept after hand-off" || bad "bundle kept"
 [[ $($P -c "SELECT output FROM jobs WHERE id='$JOB'") == *"JWT_SECRET=***"* ]] && ok "secrets redacted before leaving the server" || bad "redaction"
+r=$(curl -s -X POST $CP/api/v1/deploy -H "Authorization: Bearer $T" -H 'Content-Type: application/json' -d "$(req $PID deploy pr-7 | jq 'del(.project) + {app:"shop"}')")
+[[ $(jq -r .project <<<"$r") == "$PID" ]] && ok "found by repository + app name, no project id needed" || bad "app lookup: $r"
+r=$(curl -s -X POST $CP/api/v1/plan -H "Authorization: Bearer $T" -H 'Content-Type: application/json' -d '{"app":"shop"}')
+[[ $(jq -r .env <<<"$r") == pr-7 ]] && ok "plan by app name: pr-7" || bad "plan: $r"
 T2=$(sign evil/fork refs/pull/7/merge)
 code=$(curl -s -o /dev/null -w '%{http_code}' -X POST $CP/api/v1/deploy -H "Authorization: Bearer $T2" -H 'Content-Type: application/json' -d "$(req $PID deploy pr-7)"); [[ $code == 403 ]] && ok "another repo can't use this project id" || bad "other repo ($code)"
 code=$(curl -s -o /dev/null -w '%{http_code}' $CP/api/v1/jobs/$JOB -H "Authorization: Bearer $T2"); [[ $code == 404 ]] && ok "another repo can't read the job" || bad "job read ($code)"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST $CP/api/v1/deploy -H "Authorization: Bearer $T2" -H 'Content-Type: application/json' -d "$(req $PID deploy pr-7 | jq 'del(.project) + {app:"shop"}')"); [[ $code == 403 ]] && ok "another repo can't use the app name either" || bad "app name from fork ($code)"
 code=$(curl -s -o /dev/null -w '%{http_code}' -X POST $CP/api/v1/deploy -H "Authorization: Bearer $T" -H 'Content-Type: application/json' -d "$(req $PID deploy prod)"); [[ $code == 403 ]] && ok "prod refused from a PR ref" || bad "prod from PR ($code)"
 code=$(curl -s -o /dev/null -w '%{http_code}' -X POST $CP/api/v1/deploy -H "Authorization: Bearer forged" -H 'Content-Type: application/json' -d "$(req $PID deploy pr-7)"); [[ $code == 401 ]] && ok "forged token refused" || bad "forged ($code)"
 code=$(curl -s -o /dev/null -w '%{http_code}' -X POST $CP/api/v1/agent/jobs/next -H "Authorization: Bearer ia_wrongwrongwrongwrongwrong"); [[ $code == 401 ]] && ok "wrong agent key refused" || bad "agent key ($code)"

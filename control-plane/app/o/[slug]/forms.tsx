@@ -48,8 +48,7 @@ export function AddProject({ org, servers }: { org: string; servers: { id: strin
     {!servers.length && <p className="muted">Add a server first.</p>}
     <Message r={r} />
     {r?.projectId && (<div className="notice">
-      <p>Add this to the repo as an Actions <b>variable</b> (not a secret: it only works from that repo):</p>
-      <pre>INFRA_PROJECT_ID={r.projectId}</pre></div>)}
+      <p>Added. Next, <a href={`/o/${org}/projects/${r.projectId}?tab=setup`}>set up the repository</a>: two files, no secrets.</p></div>)}
   </>);
 }
 

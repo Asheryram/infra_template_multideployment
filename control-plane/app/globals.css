@@ -433,3 +433,39 @@ ul.sizes code { background: none; border: 0; padding: 0; font-size: 12.5px; }
   .meters, .fleet-cols { grid-template-columns: 1fr; gap: 12px; }
 }
 .meters.stale { opacity: .45; filter: grayscale(1); }
+
+/* setup: steps that tick off, files with copy buttons */
+ol.steps { list-style: none; margin: 4px 0 6px; padding: 0; counter-reset: s; display: grid; gap: 10px; }
+ol.steps li { counter-increment: s; display: grid; grid-template-columns: 30px 1fr; gap: 10px; align-items: baseline; color: var(--mist); }
+ol.steps li::before { content: counter(s); display: grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; border: 1px solid var(--rope);
+  font: 600 13px var(--display); color: var(--mist); }
+ol.steps li.done { color: var(--foam); }
+ol.steps li.done::before { content: "✓"; border-color: rgba(52, 216, 190, .5); color: var(--sea); background: var(--sea-dim); }
+.copyblock { margin: 10px 0; }
+.copyblock-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.copyblock-head code { background: none; border: 0; padding: 0; color: var(--mist); }
+.copyblock pre { margin-top: 6px; max-height: 420px; overflow: auto; white-space: pre; }
+ul.checks-list li { padding: 6px 0; border-bottom: 1px solid var(--rope-soft); } ul.checks-list li:last-child { border-bottom: 0; }
+
+/* ── the public guide (/docs) ─────────────────────────────────────────────────────────────────────────────────────── */
+main:has(.docs) { max-width: 860px; }
+.docs { padding-bottom: 40px; }
+.docs-top { display: flex; align-items: center; justify-content: space-between; padding: 20px 0 36px; }
+.docs-signin { color: var(--beacon); font-weight: 600; text-decoration: none; border: 1px solid rgba(255, 179, 71, .45); padding: 7px 14px; border-radius: 9px; }
+.docs h1 { font-size: clamp(30px, 4.6vw, 42px); }
+.docs section { background: none; border: 0; box-shadow: none; padding: 0; margin: 0; border-top: 1px solid var(--rope-soft); padding-top: 8px; margin-top: 30px; scroll-margin-top: 16px; }
+.docs section > h2 { font-size: 23px; }
+.docs section p, .docs section li { color: var(--mist); line-height: 1.65; max-width: 70ch; }
+.docs section b, .docs section li b { color: var(--foam); }
+.docs ul { padding-left: 20px; } .docs li { margin: 6px 0; }
+.docs pre { white-space: pre; overflow-x: auto; }
+.docs-toc { display: flex; flex-wrap: wrap; gap: 6px 8px; margin: 8px 0 4px; }
+.docs-toc a { font-size: 13.5px; color: var(--mist); text-decoration: none; padding: 5px 10px; border: 1px solid var(--rope-soft); border-radius: 8px; }
+.docs-toc a:hover { color: var(--foam); border-color: var(--rope); }
+table.docs-table td { vertical-align: top; color: var(--mist); font-size: 14px; }
+table.docs-table td:first-child { color: var(--foam); width: 30%; white-space: normal; }
+@media (max-width: 640px) {
+  table.docs-table, table.docs-table tbody, table.docs-table tr, table.docs-table td { display: block; width: 100%; }
+  table.docs-table tr { padding: 8px 0; border-bottom: 1px solid var(--rope-soft); }
+  table.docs-table td { border: 0; padding: 2px 0; }
+}

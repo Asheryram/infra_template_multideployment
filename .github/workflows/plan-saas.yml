@@ -1,11 +1,19 @@
 # Reusable: ask the hosted control plane what this run should do, BEFORE building anything.
 # The project's dashboard decides (Settings → What deploys): which branch feeds production, staging and develop, and
 # whether pull requests get previews. Untracked branches answer deploy=false in seconds, so nothing is built for them.
-# Same two repository variables as deploy-saas.yml: INFRA_CONTROL_PLANE and INFRA_PROJECT_ID.
+# Needs no repository variables: the control plane URL comes from the `control-plane` input (or INFRA_CONTROL_PLANE),
+# and the project from this repo + the app name in .infradeploy/infra.yml (or INFRA_PROJECT_ID when set).
 name: plan-saas
 
 on:
   workflow_call:
+    inputs:
+      control-plane:
+        type: string
+        default: ""
+      manifest-dir:
+        type: string
+        default: .infradeploy
     outputs:
       deploy:
         description: "'true' when this run should build and deploy"
@@ -17,23 +25,30 @@ on:
 jobs:
   plan:
     runs-on: ubuntu-latest
-    permissions:
-      id-token: write          # the signed "this is <owner/repo> at <ref>" token
+    # permissions come from the calling job: id-token: write (the signed "this is <owner/repo> at <ref>" token) and
+    # contents: read (to read the app name from infra.yml)
     outputs:
       deploy: ${{ steps.ask.outputs.deploy }}
       env: ${{ steps.ask.outputs.env }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: ${{ inputs.manifest-dir }}
       - id: ask
         env:
-          CP: ${{ vars.INFRA_CONTROL_PLANE }}
+          CP: ${{ inputs.control-plane || vars.INFRA_CONTROL_PLANE }}
           PROJECT: ${{ vars.INFRA_PROJECT_ID }}
+          MANIFEST_DIR: ${{ inputs.manifest-dir }}
         run: |
           set -euo pipefail
-          [[ $CP == https://* && -n $PROJECT ]] || { echo "::error::set the INFRA_CONTROL_PLANE and INFRA_PROJECT_ID repository variables"; exit 1; }
+          [[ $CP == https://* ]] || { echo "::error::no control plane: pass the control-plane input (or set the INFRA_CONTROL_PLANE variable)"; exit 1; }
           CP=${CP%/}
+          app=$(awk '/^name:/ {print $2; exit}' "$MANIFEST_DIR/infra.yml" 2>/dev/null | tr -d "\"'" || true)
+          [[ -n $PROJECT || -n $app ]] || { echo "::error::$MANIFEST_DIR/infra.yml is missing or has no name:"; exit 1; }
           token=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$CP" | jq -r .value)
           code=$(curl -sS -o plan.json -w '%{http_code}' -X POST "$CP/api/v1/plan" -H "Authorization: Bearer $token" \
-                   -H 'Content-Type: application/json' -d "$(jq -n --arg project "$PROJECT" '{project:$project}')")
+                   -H 'Content-Type: application/json' \
+                   -d "$(jq -n --arg project "$PROJECT" --arg app "$app" 'if $project != "" then {project:$project} else {app:$app} end')")
           [[ $code == 200 ]] || { echo "::error::the control plane refused (HTTP $code): $(head -c 300 plan.json)"; exit 1; }
           if [[ $(jq -r .deploy plan.json) == true ]]; then
             env=$(jq -r .env plan.json)
