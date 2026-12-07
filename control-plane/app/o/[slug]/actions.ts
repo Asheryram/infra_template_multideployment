@@ -93,6 +93,7 @@ export async function removeProject(f: FormData) {
   const rows = await q<{ app: string }>("DELETE FROM projects WHERE id = $1 AND org_id = $2 RETURNING app", [field(f, "project"), o.id]);
   if (rows[0]) await audit(`user:${u.login}`, "project:remove", rows[0].app, o.id);
   revalidatePath(`/o/${o.slug}`);
+  redirect(`/o/${o.slug}`);
 }
 
 export async function invite(_: Result, f: FormData): Promise<Result> {

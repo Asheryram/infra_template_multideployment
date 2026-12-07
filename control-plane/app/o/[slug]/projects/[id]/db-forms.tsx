@@ -21,7 +21,8 @@ export function EnvDatabases({ org, project, env, dbs, sources, canChange, canCo
   const [wipe, setWipe] = useState(false);
   const base = { org, project, env };
   const missing = dbs?.some((d) => !d.created) ?? false, created = dbs?.some((d) => d.created) ?? false;
-  const from = sources.filter((s) => s !== env && (s !== "prod" || canCopyProd));
+  // production last, so the default choice is never real data
+  const from = sources.filter((s) => s !== env && (s !== "prod" || canCopyProd)).sort((a, b) => Number(a === "prod") - Number(b === "prod"));
   return (<div className="dbenv">
     {dbs === null ? <p className="muted">Not checked yet.</p> : dbs.length === 0
       ? <p className="muted">This app declares no databases in <code>.infradeploy/infra.yml</code>.</p>

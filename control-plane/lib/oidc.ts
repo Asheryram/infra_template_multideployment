@@ -20,8 +20,9 @@ export type RepoIdentity = { repository: string; ref: string; event: string; sha
 export async function verifyRepoToken(authorization: string | null): Promise<RepoIdentity> {
   const token = authorization?.match(/^Bearer (.+)$/)?.[1];
   if (!token) throw new Error("missing bearer token");
-  const audience = process.env.OIDC_AUDIENCE;
-  if (!audience) throw new Error("OIDC_AUDIENCE is not configured");
+  // Comma-separated: while the dashboard moves to a new address, repos still configured with the old one keep deploying.
+  const audience = (process.env.OIDC_AUDIENCE ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  if (!audience.length) throw new Error("OIDC_AUDIENCE is not configured");
   const { payload } = await jwtVerify(token, jwks, { issuer: GITHUB_ISSUER, audience, clockTolerance: 30 });
   const repository = String(payload.repository ?? "");
   if (!repository) throw new Error("token has no repository claim");

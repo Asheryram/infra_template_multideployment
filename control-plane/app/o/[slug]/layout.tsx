@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { currentUser, signOut } from "@/auth";
 import { isPlatformAdmin } from "@/lib/admin";
+import { MainNav } from "./nav";
 import { Denied, myOrgs, orgFor } from "@/lib/orgs";
 
 export const dynamic = "force-dynamic";
@@ -20,19 +21,24 @@ export default async function OrgLayout({ children, params }: { children: ReactN
   }
   const orgs = (await myOrgs(u.id)).filter((o) => !o.suspended);
   const admin = isPlatformAdmin(u);
+  const base = `/o/${org.slug}`;
+  const links: [string, string][] = [[base, "Overview"], [`${base}/members`, "Members"], [`${base}/groups`, "Groups"]];
+  if (admin) links.push(["/admin", "Admin"]);
   return (
     <>
       <header className="top">
-        <details className="switcher">
-          <summary>{org.name} <span className="muted">· {org.role}</span></summary>
-          <ul>
-            {orgs.map((o) => <li key={o.slug}><Link href={`/o/${o.slug}`}>{o.name}</Link> <span className="muted">{o.role}</span></li>)}
-            {admin && <li><Link href="/admin">Platform admin →</Link></li>}
-          </ul>
-        </details>
-        <nav><Link href={`/o/${org.slug}`}>Overview</Link><Link href={`/o/${org.slug}/members`}>Members</Link><Link href={`/o/${org.slug}/groups`}>Groups</Link>{admin && <Link href="/admin">Admin</Link>}</nav>
-        <form action={async () => { "use server"; await signOut({ redirectTo: "/" }); }}>
-          <span className="muted">{u.login}</span> <button className="quiet">Sign out</button></form>
+        <div className="top-row">
+          <details className="switcher grow">
+            <summary>{org.name} <span className="muted">· {org.role}</span></summary>
+            <ul>
+              {orgs.map((o) => <li key={o.slug}><Link href={`/o/${o.slug}`}>{o.name}</Link> <span className="muted">{o.role}</span></li>)}
+              {admin && <li><Link href="/admin">Platform admin</Link></li>}
+            </ul>
+          </details>
+          <form action={async () => { "use server"; await signOut({ redirectTo: "/" }); }}>
+            <button className="quiet avatar-btn" title={`Signed in as ${u.login}`}>{u.login} · Sign out</button></form>
+        </div>
+        <MainNav links={links} />
       </header>
       {children}
     </>

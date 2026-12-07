@@ -9,5 +9,5 @@ export function Refresh() {
     const t = setInterval(() => router.refresh(), 3000);
     return () => clearInterval(t);
   }, [router]);
-  return <p className="hint">Updating live…</p>;
+  return <span className="kv">updating live…</span>;
 }

@@ -1,7 +1,7 @@
 "use client";
 import { startTransition, useActionState, useRef, useState } from "react";
 import { seal } from "@/lib/client/seal";
-import { destroyPreview, redeployEnv, removeVariable, savePreviewAccess, saveVariable, type Result } from "../../actions";
+import { destroyPreview, redeployEnv, removeProject, removeVariable, savePreviewAccess, saveVariable, type Result } from "../../actions";
 
 function Message({ r }: { r: Result }) {
   if (r?.error) return <p className="error" role="alert">{r.error}</p>;
@@ -128,4 +128,14 @@ export function PreviewAccess({ org, project, current, orgName }: { org: string;
     </form>
     <Message r={r} />
   </>);
+}
+
+export function RemoveProject({ org, project, app }: { org: string; project: string; app: string }) {
+  const [typed, setTyped] = useState("");
+  return (
+    <form action={removeProject} className="row">
+      <input type="hidden" name="org" value={org} /><input type="hidden" name="project" value={project} />
+      <label>Type <b>{app}</b> to confirm<input value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" /></label>
+      <button className="danger-solid small" disabled={typed !== app}>Remove project</button>
+    </form>);
 }

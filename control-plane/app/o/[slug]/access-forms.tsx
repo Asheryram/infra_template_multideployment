@@ -1,6 +1,7 @@
 "use client";
 import { useActionState, useState } from "react";
 import { groupAction, guestAction, savePreviewAccess, tokenAction, type Result } from "./actions";
+import { AddPanel, Badge, List, Row, ago } from "../../ui";
 
 function Message({ r }: { r: Result }) {
   if (r?.error) return <p className="error" role="alert">{r.error}</p>;
@@ -8,7 +9,6 @@ function Message({ r }: { r: Result }) {
   return null;
 }
 const Hidden = ({ v }: { v: Record<string, string> }) => <>{Object.entries(v).map(([k, x]) => <input key={k} type="hidden" name={k} value={x} />)}</>;
-const date = (d: Date | string) => new Date(d).toISOString().slice(0, 16).replace("T", " ");
 
 // ── groups page ─────────────────────────────────────────────────────────────────────────────────────────────────────
 export function NewGroup({ org }: { org: string }) {
@@ -75,19 +75,19 @@ export function GuestLinks({ org, project, envs, links }: {
 }) {
   const [r, action, pending] = useActionState(guestAction, null);
   return (<>
-    {links.length > 0 && <table className="cards"><thead><tr><th>For</th><th>Previews</th><th>Expires</th><th>Last used</th><th></th></tr></thead><tbody>
-      {links.map((l) => (
-        <tr key={l.id}><td data-label="For"><b>{l.label}</b></td><td data-label="Previews">{l.env || "all"}</td>
-          <td data-label="Expires">{l.active ? date(l.expires_at) : <span className="muted">expired</span>}</td>
-          <td data-label="Last used">{l.last_used_at ? date(l.last_used_at) : <span className="muted">never</span>}</td>
-          <td data-label="">{l.active && <form action={action} className="inline"><Hidden v={{ org, project, op: "revoke", id: l.id }} />
-            <button className="quiet danger">Withdraw</button></form>}</td></tr>))}
-    </tbody></table>}
+    <List empty="No share links yet.">{links.map((l) => (
+      <Row key={l.id} title={l.label} badge={<Badge tone={l.active ? "info" : "idle"}>{l.env || "all previews"}</Badge>}
+        sub={`${l.active ? `expires ${ago(l.expires_at)}` : "expired"} · used ${ago(l.last_used_at)}`}
+        right={l.active ? <form action={action} className="inline"><Hidden v={{ org, project, op: "revoke", id: l.id }} />
+          <button className="quiet danger">Withdraw</button></form> : undefined} />))}
+    </List>
+    <AddPanel label="Create a share link">
     <form className="row" action={action}><Hidden v={{ org, project, op: "create" }} />
       <label>For<input name="label" placeholder="Client: Ama at Acme" required maxLength={60} /></label>
       <label>Previews<select name="env"><option value="">all previews</option>{envs.map((e) => <option key={e} value={e}>{e} only</option>)}</select></label>
       <label>Expires after<select name="hours" defaultValue="72">{HOURS.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></label>
       <button className="small" disabled={pending}>Create link</button></form>
+    </AddPanel>
     {r?.link && <div className="notice"><p>Send this link. It works for anyone who has it until it expires; it isn&apos;t shown again.</p><pre>{r.link}</pre></div>}
     <Message r={r} />
   </>);
@@ -99,19 +99,19 @@ export function AgentTokens({ org, project, envs, tokens, previewUrl }: {
 }) {
   const [r, action, pending] = useActionState(tokenAction, null);
   return (<>
-    {tokens.length > 0 && <table className="cards"><thead><tr><th>Name</th><th>Previews</th><th>Expires</th><th>Created by</th><th></th></tr></thead><tbody>
-      {tokens.map((t) => (
-        <tr key={t.jti}><td data-label="Name"><b>{t.name}</b></td><td data-label="Previews">{t.env || "all"}</td>
-          <td data-label="Expires">{t.active ? date(t.expires_at) : <span className="muted">expired</span>}</td>
-          <td data-label="Created by">{t.created_by ?? "—"}</td>
-          <td data-label="">{t.active && <form action={action} className="inline" onSubmit={(e) => { if (!confirm(`Revoke ${t.name}?`)) e.preventDefault(); }}>
-            <Hidden v={{ org, project, op: "revoke", jti: t.jti }} /><button className="quiet danger">Revoke</button></form>}</td></tr>))}
-    </tbody></table>}
+    <List empty="No tokens yet.">{tokens.map((t) => (
+      <Row key={t.jti} title={t.name} badge={<Badge tone={t.active ? "info" : "idle"}>{t.env || "all previews"}</Badge>}
+        sub={`${t.active ? `expires ${ago(t.expires_at)}` : "expired"} · by ${t.created_by ?? "?"}`}
+        right={t.active ? <form action={action} className="inline" onSubmit={(e) => { if (!confirm(`Revoke ${t.name}?`)) e.preventDefault(); }}>
+          <Hidden v={{ org, project, op: "revoke", jti: t.jti }} /><button className="quiet danger">Revoke</button></form> : undefined} />))}
+    </List>
+    <AddPanel label="Create a token">
     <form className="row" action={action}><Hidden v={{ org, project, op: "create" }} />
       <label>Name<input name="name" placeholder="e2e tests" required maxLength={60} /></label>
       <label>Previews<select name="env"><option value="">all previews</option>{envs.map((e) => <option key={e} value={e}>{e} only</option>)}</select></label>
       <label>Expires after<select name="days" defaultValue="30"><option value="7">7 days</option><option value="30">30 days</option><option value="90">90 days</option></select></label>
       <button className="small" disabled={pending}>Create token</button></form>
+    </AddPanel>
     {r?.token && <div className="notice"><p>Give this to the agent. It isn&apos;t shown again; treat it like a password.</p>
       <pre>{r.token}</pre><p className="hint">Use it as a header:</p>
       <pre>{`curl -H "X-Preview-Token: <token>" ${previewUrl || "https://<preview address>"}`}</pre></div>}
