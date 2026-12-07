@@ -15,7 +15,7 @@ each secret in the browser to that key, so only this server can read it; the con
 """
 import base64, io, json, os, re, shutil, subprocess, sys, tarfile, time, urllib.error, urllib.request
 
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 CP = os.environ.get("INFRA_CONTROL_PLANE", "").rstrip("/")
 KEY_FILE = os.environ.get("INFRA_AGENT_KEY_FILE", "/etc/infra/agent.key")
 CLI = os.environ.get("INFRA_CLI", "/opt/infra/bin/infra")
@@ -401,23 +401,27 @@ def db_command(job, enc):
             shutil.rmtree(work, ignore_errors=True)        # a refused request leaves nothing behind
             raise
     if op == "settings":
-        classes = [c for c in (p.get("auto_create") or []) if c in ("preview", "develop", "staging")]
-        d = os.path.join(STATE_DIR, "db-settings")
+        apply_settings(app, p.get("auto_create") or [], p.get("preview_access"))
+        return [], []
+    raise ValueError("unknown database operation")
+
+
+def apply_settings(app, auto_create, access):
+    """The project's server-side settings (auto-created databases, who may open previews), written where deploy.sh reads them."""
+    classes = [c for c in auto_create if c in ("preview", "develop", "staging")]
+    d = os.path.join(STATE_DIR, "db-settings")
+    os.makedirs(d, exist_ok=True)
+    tmp = os.path.join(d, f"{app}.env.tmp")
+    with open(tmp, "w") as fh:
+        fh.write(f"# Managed by the control plane.\nAUTO_CREATE={','.join(classes)}\n")
+    os.replace(tmp, os.path.join(d, f"{app}.env"))
+    if access in ("members", "password"):
+        d = os.path.join(STATE_DIR, "access")
         os.makedirs(d, exist_ok=True)
         tmp = os.path.join(d, f"{app}.env.tmp")
         with open(tmp, "w") as fh:
-            fh.write(f"# Managed by the control plane.\nAUTO_CREATE={','.join(classes)}\n")
+            fh.write(f"# Managed by the control plane: who may open previews.\nPREVIEW_ACCESS={access}\n")
         os.replace(tmp, os.path.join(d, f"{app}.env"))
-        access = p.get("preview_access")
-        if access in ("members", "password"):
-            d = os.path.join(STATE_DIR, "access")
-            os.makedirs(d, exist_ok=True)
-            tmp = os.path.join(d, f"{app}.env.tmp")
-            with open(tmp, "w") as fh:
-                fh.write(f"# Managed by the control plane: who may open previews.\nPREVIEW_ACCESS={access}\n")
-            os.replace(tmp, os.path.join(d, f"{app}.env"))
-        return [], []
-    raise ValueError("unknown database operation")
 
 
 def run_db(job, enc):
@@ -753,6 +757,9 @@ def run(job, key, enc=None):
             ok, report = write_vars(job, enc[0], enc[1])
             result = {"status": "succeeded" if ok else "failed", "output": redact(report)}
             raise _Done(result)
+        if job["action"] in ("deploy", "redeploy") and "settings" in job:
+            # every deploy carries the project's current settings, so a missed settings job can never leave a stale gate
+            apply_settings(job["app"], job["settings"].get("auto_create") or [], job["settings"].get("preview_access"))
         argv, workdir = command_for(job)
         out, last = [], 0.0
         p = subprocess.Popen([CLI, *argv], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
