@@ -23,6 +23,9 @@ INV=$ROOT/inventory/vps-1.env
 [[ $EUID -eq 0 ]] || { echo "run as root" >&2; exit 1; }
 [[ $PUBKEY =~ ^ssh-(ed25519|rsa)\ [A-Za-z0-9+/=]+ ]] || { echo "that doesn't look like an SSH public key" >&2; exit 1; }
 
+# Commands below run as the deploy user, who cannot read /root: start from a directory everyone can.
+cd /
+
 say() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 
 say "packages"
