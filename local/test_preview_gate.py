@@ -67,7 +67,7 @@ class GateTest(unittest.TestCase):
         self.assertTrue(h["Location"].startswith("https://cp.example/preview-auth?"))
         self.assertIn(f"server={SERVER}", h["Location"]); self.assertIn("env=pr-7", h["Location"]); self.assertIn("rd=%2Fcart%3Fx%3D1", h["Location"])
         st, h = self.ask(f"/_infra/auth?pass={self.good}&rd=%2Fcart%3Fx%3D1")
-        self.assertEqual((st, h["Location"]), (302, "/cart?x=1"))
+        self.assertEqual((st, h["Location"]), (302, f"https://{HOST}/cart?x=1"))
         c = h["Set-Cookie"]
         for part in (f"{agent.COOKIE}={self.good}", "Secure", "HttpOnly", "SameSite=Lax", "Path=/"):
             self.assertIn(part, c)
@@ -98,7 +98,7 @@ class GateTest(unittest.TestCase):
         self.assertEqual(self.ask("/", cookie=self.good, proto="http")[0], 403)
         for rd in ("//evil.example.com/x", "https://evil.example.com", "/\\\\evil.example.com"):
             st, h = self.ask(f"/_infra/auth?pass={self.good}&rd={rd}")
-            self.assertEqual((st, h["Location"]), (302, "/"), rd)
+            self.assertEqual((st, h["Location"]), (302, f"https://{HOST}/"), rd)
 
 
 class AgentTokens(GateTest):

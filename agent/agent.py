@@ -15,7 +15,7 @@ each secret in the browser to that key, so only this server can read it; the con
 """
 import base64, io, json, os, re, shutil, subprocess, sys, tarfile, time, urllib.error, urllib.request
 
-VERSION = "0.4.1"
+VERSION = "0.4.2"
 CP = os.environ.get("INFRA_CONTROL_PLANE", "").rstrip("/")
 KEY_FILE = os.environ.get("INFRA_AGENT_KEY_FILE", "/etc/infra/agent.key")
 CLI = os.environ.get("INFRA_CLI", "/opt/infra/bin/infra")
@@ -619,7 +619,9 @@ class Gate:
             if not c:
                 return 403, {}
             age = max(60, int(c["exp"] - time.time()))
-            return 302, {"Location": rd, "Cache-Control": "no-store",
+            # absolute: Traefik's forwardAuth resolves a relative Location against the gate's own address
+            # (http://infra-preview-gate:8080/...), not the preview the browser is on
+            return 302, {"Location": f"https://{host}{rd}", "Cache-Control": "no-store",
                          "Set-Cookie": f"{COOKIE}={token}; Path=/; Max-Age={age}; Secure; HttpOnly; SameSite=Lax"}
         c = valid(cookies.get(COOKIE, "")) if cookies.get(COOKIE) else None
         if c:
