@@ -282,3 +282,14 @@ li.row2 .row-right select { min-height: 36px; min-width: 0; width: auto; padding
   nav.tabs .count { margin-left: 4px; }
 }
 pre.log { word-break: normal; overflow-wrap: anywhere; }
+
+/* The top bar scrolls away with the page (a sticky bar of variable height covered content on phones with larger
+   text); only the project tabs stick, at the very top, on a solid background with a shadow when they float. */
+header.top { position: relative; backdrop-filter: none; background: var(--bg); margin-bottom: 28px; }
+nav.tabs { top: 0; padding-top: 10px; padding-bottom: 10px; box-shadow: 0 1px 0 var(--line); }
+.page-head { margin-top: 8px; }
+@media (max-width: 640px) {
+  header.top { margin-bottom: 22px; }
+  nav.tabs { top: 0; }
+  .top-row .switcher summary { font-size: 15px; }
+}
