@@ -353,24 +353,34 @@ case $action in
     ;;
 
   template)
-    # The seed new previews are cloned from. Either a dump file you sanitised yourself, or built here from a live
-    # environment: copied into a scratch database, scrubbed with your SQL, checked, and only then promoted.
-    # The old template stays in place until the new one is complete.
+    # The seed new previews are cloned from. Sources (exactly one):
+    #   <dump-file>              a pg_dump file (custom format) or plain .sql, optionally gzipped
+    #   --from <env>             a live environment of this app on this server
+    #   --from-url-file <file>   an external Postgres (e.g. Neon); the file holds its URL, never the command line
+    # It is restored into a scratch database, scrubbed with your SQL, checked, and only then promoted. The old template
+    # stays in place until the new one is complete. Live sources (--from, --from-url-file) may hold real data, so they
+    # need --scrub <file.sql> or an explicit --no-scrub.
     app=${1:?app}; shift; validate_name app "$app"
-    file="" from="" scrub="" check="" no_scrub=false allow_prod=false
+    file="" from="" url_file="" scrub="" check="" no_scrub=false allow_prod=false
     while (( $# )); do
       case $1 in
-        --from)       from=${2:?--from needs an environment}; shift 2 ;;
-        --scrub)      scrub=${2:?--scrub needs a .sql file}; shift 2 ;;
-        --check)      check=${2:?--check needs a .sql file}; shift 2 ;;
-        --no-scrub)   no_scrub=true; shift ;;
-        --allow-prod) allow_prod=true; shift ;;
-        -*)           die "unknown option $1" ;;
-        *)            [[ -z $file ]] || die "one dump file only"; file=$1; shift ;;
+        --from)          from=${2:?--from needs an environment}; shift 2 ;;
+        --from-url-file) url_file=${2:?--from-url-file needs a file holding the URL}; shift 2 ;;
+        --scrub)         scrub=${2:?--scrub needs a .sql file}; shift 2 ;;
+        --check)         check=${2:?--check needs a .sql file}; shift 2 ;;
+        --no-scrub)      no_scrub=true; shift ;;
+        --allow-prod)    allow_prod=true; shift ;;
+        -*)              die "unknown option $1" ;;
+        *)               [[ -z $file ]] || die "one dump file only"; file=$1; shift ;;
       esac
     done
-    [[ -n $file || -n $from ]] || die "give a dump file, or --from <env> --scrub <file.sql>"
-    [[ -z $file || -z $from ]] || die "give a dump file OR --from, not both"
+    nsrc=0; for x in "$file" "$from" "$url_file"; do [[ -z $x ]] || nsrc=$((nsrc + 1)); done
+    (( nsrc == 1 )) || die "give exactly one source: a dump file, --from <env> or --from-url-file <file>"
+    [[ -z $scrub || -f $scrub ]] || die "no such file: $scrub"
+    [[ -z $check || -f $check ]] || die "no such file: $check"
+    if [[ -n $from || -n $url_file ]]; then
+      [[ -n $scrub || $no_scrub == true ]] || die "a live source may hold real data: say how to sanitise it with --scrub <file.sql> (or --no-scrub if it holds none)"
+    fi
     if [[ -n $DBID ]]; then
       [[ -d $DEPLOY_ROOT/$app ]] || warn "$app has no deployed environment yet; --db $DBID is not checked against infra.yml"
     fi
@@ -379,9 +389,21 @@ case $action in
     psql_admin -c "DROP DATABASE IF EXISTS \"$new\" WITH (FORCE)" >/dev/null 2>&1
     trap 'psql_admin -c "DROP DATABASE IF EXISTS \"$new\" WITH (FORCE)" >/dev/null 2>&1 || true' EXIT
     psql_admin -c "CREATE DATABASE \"$new\" OWNER \"$owner\""
+    owner_login_on "$owner"
+    trap 'owner_login_off "$owner"; psql_admin -c "DROP DATABASE IF EXISTS \"$new\" WITH (FORCE)" >/dev/null 2>&1 || true' EXIT
     if [[ -n $file ]]; then
       [[ -f $file ]] || die "no such file: $file"
-      docker exec -i "$PG_CONTAINER" pg_restore -U postgres -d "$new" --no-owner --role="$owner" --exit-on-error < "$file"
+      log "AUDIT template $app${DBID:+ ($DBID)} from file $(basename "$file") by ${SUDO_USER:-${USER:-unknown}}"
+      restore_any_dump "$new" "$owner" "$file" || die "restoring $(basename "$file") failed — the current template was left unchanged"
+    elif [[ -n $url_file ]]; then
+      [[ -f $url_file ]] || die "no such file: $url_file"
+      PGURL=$(head -n1 "$url_file"); export PGURL
+      [[ $PGURL =~ ^postgres(ql)?://[^[:space:]]+$ ]] || die "$url_file does not hold a postgres:// URL"
+      log "AUDIT template $app${DBID:+ ($DBID)} from an external Postgres ($(sed -E 's#^[a-z]+://([^@/]*@)?([^/:?]+).*#\2#' <<< "$PGURL")) by ${SUDO_USER:-${USER:-unknown}}${scrub:+, scrubbed with $(basename "$scrub")}"
+      pg_client sh -c 'pg_dump -Fc --no-owner --no-privileges -d "$PGURL"' \
+        | docker exec -i "$PG_CONTAINER" pg_restore -U "$owner" -d "$new" --no-owner --no-privileges --exit-on-error \
+        || die "copying from the external Postgres failed — the current template was left unchanged"
+      unset PGURL
     else
       validate_name env "$from"
       [[ -d $(stack_dir "$app" "$from") ]] || die "$app/$from is not deployed"
@@ -389,26 +411,24 @@ case $action in
         [[ $allow_prod == true ]] || die "the source is PROD (real user data) — add --allow-prod, and a --scrub file is required"
         [[ -n $scrub ]] || die "a template built from prod must be scrubbed: --scrub <file.sql>"
       fi
-      [[ -n $scrub || $no_scrub == true ]] || die "say how to sanitise it: --scrub <file.sql> (or --no-scrub if $from holds no real data)"
-      [[ -z $scrub || -f $scrub ]] || die "no such file: $scrub"
-      [[ -z $check || -f $check ]] || die "no such file: $check"
       src=$(db_name_of "$app" "$from")
       log "AUDIT template $app${DBID:+ ($DBID)} from $app/$from by ${SUDO_USER:-${USER:-unknown}}${scrub:+, scrubbed with $(basename "$scrub")}"
       docker exec "$PG_CONTAINER" pg_dump -U postgres -Fc "$src" \
-        | docker exec -i "$PG_CONTAINER" pg_restore -U postgres -d "$new" --no-owner --role="$owner" --exit-on-error \
+        | docker exec -i "$PG_CONTAINER" pg_restore -U "$owner" -d "$new" --no-owner --no-privileges --exit-on-error \
         || die "copying $app/$from failed — the current template was left unchanged"
-      if [[ -n $scrub ]]; then
-        log "scrubbing with $scrub"
-        # runs as the template's owner, so anything it creates belongs to the previews that clone it
-        { printf 'SET ROLE "%s";\n' "$owner"; cat "$scrub"; } | PGDB=$new psql_admin --single-transaction >/dev/null || die "the scrub SQL failed — the current template was left unchanged"
-      fi
+    fi
+    if [[ -n $scrub ]]; then
+      log "scrubbing with $(basename "$scrub")"
+      # runs as the template's owner, so anything it creates belongs to the previews that clone it
+      PGDB=$new psql_as "$owner" --single-transaction < "$scrub" >/dev/null || die "the scrub SQL failed — the current template was left unchanged"
     fi
     if [[ -n $check ]]; then
       # The check query returns rows that must NOT be in a template (e.g. real-looking emails). Any row fails it.
-      leftovers=$(PGDB=$new psql_admin -tA < "$check" | grep -c . || true)
+      leftovers=$(PGDB=$new psql_as "$owner" -tA < "$check" | grep -c . || true)
       (( leftovers == 0 )) || die "the check found $leftovers row(s) that should have been scrubbed — the current template was left unchanged"
       log "check passed: no rows from $(basename "$check")"
     fi
+    owner_login_off "$owner"
     psql_admin -c "DROP DATABASE IF EXISTS \"$tpl\" WITH (FORCE)"
     psql_admin -c "ALTER DATABASE \"$new\" RENAME TO \"$tpl\""
     psql_admin -c "ALTER DATABASE \"$tpl\" WITH ALLOW_CONNECTIONS false"

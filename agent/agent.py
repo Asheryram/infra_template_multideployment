@@ -234,6 +234,221 @@ def write_vars(job, priv, key_id):
     return not problems, "\n".join(report + [f"PROBLEM: {p}" for p in problems])
 
 
+# ── databases ─────────────────────────────────────────────────────────────────────────────────────────────────────
+DBID = re.compile(r"^[a-z0-9-]+:[A-Za-z_][A-Za-z0-9_]*$")
+STATE_DIR = os.environ.get("INFRA_STATE_DIR", "/var/lib/infra")
+MAX_DUMP = int(os.environ.get("INFRA_MAX_DUMP_BYTES", str(20 * 1024**3)))
+UPLOAD_HOST = re.compile(r"^[a-z0-9]+\.public\.blob\.vercel-storage\.com$")
+CHUNK_MAX = 16 * 1024 * 1024 + 64
+
+
+def _download(url, dest, decrypt=None):
+    """Stream an https URL to dest (mode 600), at most MAX_DUMP bytes. decrypt: a function over the response."""
+    from urllib.parse import urlparse
+    if urlparse(url).scheme != "https":
+        raise ValueError("only https links are accepted")
+    st = os.statvfs(os.path.dirname(dest))
+    req = urllib.request.Request(url, headers={"User-Agent": f"infra-agent/{VERSION}"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        size = int(r.headers.get("Content-Length") or 0)
+        if size > MAX_DUMP:
+            raise ValueError(f"the file is {size} bytes, over the {MAX_DUMP}-byte limit")
+        if size and size * 3 > st.f_bavail * st.f_frsize:
+            raise ValueError("not enough free disk space on the server for this dump")
+        fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as out:
+            if decrypt:
+                decrypt(r, out)
+            else:
+                total = 0
+                while True:
+                    b = r.read(1024 * 1024)
+                    if not b:
+                        break
+                    total += len(b)
+                    if total > MAX_DUMP:
+                        raise ValueError("the file is over the size limit")
+                    out.write(b)
+
+
+def _read_exact(r, n):
+    buf = b""
+    while len(buf) < n:
+        b = r.read(n - len(buf))
+        if not b:
+            raise ValueError("the upload is truncated")
+        buf += b
+    return buf
+
+
+def decrypt_upload(priv, aad):
+    """Format written by the dashboard (lib/client/seal.ts sealFile): a header line IFE1.<wrapped key>.<8-byte nonce>,
+    then chunks [u32 length][u8 last][AES-GCM ciphertext]; chunk i uses IV nonce||u32(i) and AAD "<aad>/<i>/<last>",
+    so chunks can't be reordered, dropped or cut off without failing."""
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import padding
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    def run(r, out):
+        header = b""
+        while not header.endswith(b"\n"):
+            header += _read_exact(r, 1)
+            if len(header) > 1024:
+                raise ValueError("not an encrypted upload")
+        v, wk, nonce = header.decode().strip().split(".")
+        if v != "IFE1":
+            raise ValueError("not an encrypted upload")
+        key = priv.decrypt(base64.b64decode(wk), padding.OAEP(mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=None))
+        gcm, nonce, i, total = AESGCM(key), base64.b64decode(nonce), 0, 0
+        while True:
+            head = _read_exact(r, 5)
+            n, last = int.from_bytes(head[:4], "big"), head[4]
+            if n > CHUNK_MAX or last not in (0, 1):
+                raise ValueError("the upload is damaged")
+            plain = gcm.decrypt(nonce + i.to_bytes(4, "big"), _read_exact(r, n), f"{aad}/{i}/{last}".encode())
+            total += len(plain)
+            if total > MAX_DUMP:
+                raise ValueError("the file is over the size limit")
+            out.write(plain)
+            i += 1
+            if last:
+                if r.read(1):
+                    raise ValueError("unexpected data after the last chunk")
+                return
+    return run
+
+
+def _template(job, p, enc, app, dbid, dbarg, work):
+    args = ["db", "template", app]
+    for kind in ("scrub", "check"):
+        if p.get(kind):
+            f = os.path.join(work, f"{kind}.sql")
+            with open(f, "w") as fh:
+                fh.write(p[kind])
+            args += [f"--{kind}", f]
+    source = p.get("source")
+    if source == "env":
+        src = p.get("from") or ""
+        if not NAME.match(src):
+            raise ValueError("bad source environment")
+        args += ["--from", src] + (["--allow-prod"] if src == "prod" else [])
+    elif source in ("url", "link", "upload"):
+        if not enc:
+            raise ValueError("this server has no encryption key (see the agent log)")
+        aad = f"{job['project_id']}/template/{dbid or '-'}"
+        if source in ("url", "link"):
+            if p.get("key_id") != enc[1]:
+                raise ValueError("the link was encrypted for an earlier key of this server: enter it again")
+            secret_value = open_sealed(enc[0], p.get("sealed") or "", aad)
+        if source == "url":
+            if not re.match(r"^postgres(ql)?://\S+$", secret_value):
+                raise ValueError("that isn't a postgres:// connection string")
+            f = os.path.join(work, "source.url")
+            fd = os.open(f, os.O_WRONLY | os.O_CREAT, 0o600)
+            with os.fdopen(fd, "w") as fh:
+                fh.write(secret_value + "\n")
+            args += ["--from-url-file", f]
+        elif source == "link":
+            f = os.path.join(work, "dump")
+            log(f"job {job['id']}: downloading the dump")
+            _download(secret_value, f)
+            args.append(f)
+        else:
+            from urllib.parse import urlparse
+            url = p.get("upload_url") or ""
+            if not UPLOAD_HOST.match(urlparse(url).hostname or ""):
+                raise ValueError("uploads only come from the control plane's storage")
+            if p.get("key_id") != enc[1]:
+                raise ValueError("the upload was encrypted for an earlier key of this server: upload it again")
+            f = os.path.join(work, "dump")
+            log(f"job {job['id']}: downloading and decrypting the upload")
+            _download(url, f, decrypt_upload(enc[0], f"{job['project_id']}/upload/{p.get('upload_id', '')}"))
+            args.append(f)
+    else:
+        raise ValueError("unknown template source")
+    if p.get("no_scrub") and not p.get("scrub"):
+        args.append("--no-scrub")
+    return [(args + dbarg, "template")], [work]
+
+
+def db_command(job, enc):
+    """→ list of (argv, label) to run in order, plus files to remove afterwards. Raises ValueError when refused."""
+    app, p = job["app"], job.get("params") or {}
+    op, env, dbid = p.get("op"), p.get("env") or "", p.get("db") or ""
+    if not NAME.match(app) or (env and not NAME.match(env)) or (dbid and not DBID.match(dbid)):
+        raise ValueError("bad app, environment or database id")
+    dbarg = ["--db", dbid] if dbid else []
+    if op == "info":
+        return [(["db", "info", app, env, "--json"], "info")], []
+    if op in ("create", "wipe"):
+        if env == "prod" and op == "wipe":
+            raise ValueError("prod data is never wiped from the dashboard")
+        return [(["db", op, app, env, *dbarg], op), (["redeploy", app, env], "redeploy")], []
+    if op == "seed":
+        src = p.get("from") or ""
+        if not NAME.match(src) or env == "prod" or src == env:
+            raise ValueError("bad seed: never into prod, and source and target must differ")
+        extra = ["--allow-prod"] if src == "prod" else []
+        return [(["db", "seed", app, env, "--from", src, *dbarg, *extra, "--yes"], "seed"), (["redeploy", app, env], "redeploy")], []
+    if op == "drop-template":
+        return [(["db", "drop-template", app, *dbarg], "drop-template")], []
+    if op == "template":
+        work = os.path.join(STATE, "incoming", f"db-{job['id']}")
+        os.makedirs(work, mode=0o700)
+        try:
+            return _template(job, p, enc, app, dbid, dbarg, work)
+        except BaseException:
+            shutil.rmtree(work, ignore_errors=True)        # a refused request leaves nothing behind
+            raise
+    if op == "settings":
+        classes = [c for c in (p.get("auto_create") or []) if c in ("preview", "develop", "staging")]
+        d = os.path.join(STATE_DIR, "db-settings")
+        os.makedirs(d, exist_ok=True)
+        tmp = os.path.join(d, f"{app}.env.tmp")
+        with open(tmp, "w") as fh:
+            fh.write(f"# Managed by the control plane.\nAUTO_CREATE={','.join(classes)}\n")
+        os.replace(tmp, os.path.join(d, f"{app}.env"))
+        return [], []
+    raise ValueError("unknown database operation")
+
+
+def run_db(job, enc):
+    out, result, ok, cleanup = [], None, True, []
+    try:
+        steps, cleanup = db_command(job, enc)
+        if not steps:
+            out.append("settings saved on the server")
+        for argv, label in steps:
+            p = subprocess.run([CLI, *argv], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=3600,
+                               env=dict(os.environ, INFRA_ACTOR=f"control-plane:{job.get('requested_by', '')}"))
+            text = ANSI.sub("", p.stdout)
+            if label == "info" and p.returncode == 0:
+                data = json.loads(text.strip().splitlines()[-1])
+                for d in data.get("databases", []):
+                    d.pop("url", None)          # holds the password: never leaves the server
+                result = data
+                out.append(f"{len(data.get('databases', []))} database(s) declared")
+            else:
+                out.append(f"── {label}\n{text.strip()}")
+            if p.returncode != 0:
+                ok = False
+                out.append(f"── {label} failed (exit {p.returncode})")
+                break
+    except (ValueError, OSError, urllib.error.URLError) as e:
+        ok = False
+        out.append(f"[agent] refused: {e}")
+    except Exception as e:
+        ok = False
+        out.append(f"[agent] failed: {e.__class__.__name__}")      # never str(e): it could quote a secret
+    finally:
+        for d in cleanup:
+            shutil.rmtree(d, ignore_errors=True)
+    r = {"status": "succeeded" if ok else "failed", "output": redact("\n".join(out))[-20000:]}
+    if result is not None:
+        r["result"] = result
+    return r
+
+
 def command_for(job):
     """→ (argv, workdir) or raises ValueError. Never builds a shell string."""
     app, env, action = job["app"], job["env"], job["action"]
@@ -291,6 +506,8 @@ def run(job, key, enc=None):
     log(f"job {jid}: {job['action']} {job['app']}/{job['env']}")
     workdir = None
     try:
+        if job["action"] == "db":
+            raise _Done(run_db(job, enc))
         if job["action"] == "sync-vars":
             if not enc:
                 raise ValueError("this server has no encryption key (see the agent log)")

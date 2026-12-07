@@ -324,11 +324,12 @@ declare -A DB_NAMES  # svc -> space-separated "inject_as=url" pairs
 
 declared=$(declared_dbs "$DEPLOY_DIR" "$APP" "$ENV_NAME") || die "failed to read databases from infra.yml"
 n_declared=$(grep -c . <<< "$declared" || true)
+server_auto=$(app_auto_classes "$APP")
 # Rows are read from fd 3, never from stdin: psql_admin runs `docker exec -i`, which reads stdin and would swallow the
 # remaining rows (an app with two declared databases only ever got its first one).
 while IFS='|' read -r -u 3 id svc inject_as db_name fixed_pw auto_classes; do
   [[ -n $id ]] || continue
-  if ! db_is_created "$STACK_DIR" "$db_name" && db_auto_wanted "$auto_classes" "$CLASS" \
+  if ! db_is_created "$STACK_DIR" "$db_name" && db_auto_wanted "$auto_classes,$server_auto" "$CLASS" \
      && [[ ! -e $STACK_DIR/.db_wiped_$db_name ]]; then
     if pg_running; then
       log "auto_create: creating $id for $CLASS"

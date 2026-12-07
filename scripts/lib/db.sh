@@ -29,6 +29,33 @@ pg_client() {
     -e PGURL -e PGCONNECT_TIMEOUT=15 "${PG_CLIENT_IMAGE:-postgres:18-alpine}" "$@"
 }
 
+# Untrusted SQL (dumps uploaded or linked from the dashboard, external databases, scrub/check files) never runs as the
+# superuser: a dump can hold any statement, and as postgres it could read every app's data or run programs. It runs as
+# the template's owner role instead, which may log in over the container's local socket only while a build runs, owns
+# nothing but the scratch database, and can't connect to other apps' databases (REVOKE ALL … FROM PUBLIC).
+owner_login_on()  { psql_admin -c "ALTER ROLE \"$1\" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS" >/dev/null; }
+owner_login_off() { psql_admin -c "ALTER ROLE \"$1\" NOLOGIN" >/dev/null 2>&1 || true; }
+psql_as() { # <role> [psql args…], reads SQL from stdin
+  local role=$1; shift
+  docker exec -i "$PG_CONTAINER" psql -v ON_ERROR_STOP=1 -X -q -U "$role" -d "${PGDB:-postgres}" "$@"
+}
+
+# restore_any_dump <db> <owner> <file>: a pg_dump archive (custom format) or a plain .sql file, either one optionally
+# gzipped, into <db>, as <owner> (see above). Plain SQL loses the ownership/grant lines that name roles from elsewhere
+# and any \connect or CREATE DATABASE, so it can only ever write into <db>.
+restore_any_dump() {
+  local db=$1 owner=$2 file=$3 magic
+  local -a unpack=(cat)
+  [[ $(head -c2 "$file" | od -An -tx1 | tr -d ' \n') == 1f8b ]] && unpack=(gzip -dc)
+  magic=$("${unpack[@]}" "$file" 2>/dev/null | head -c5 || true)
+  if [[ $magic == PGDMP ]]; then
+    "${unpack[@]}" "$file" | docker exec -i "$PG_CONTAINER" pg_restore -U "$owner" -d "$db" --no-owner --no-privileges --exit-on-error
+  else
+    "${unpack[@]}" "$file" | plain_sql_filter | PGDB=$db psql_as "$owner" --single-transaction >/dev/null
+  fi
+}
+plain_sql_filter() { sed -E '/^[[:space:]]*\\(connect|c)[[:space:]]/d; /^[[:space:]]*(CREATE|DROP) DATABASE /Id; /^ALTER .* OWNER TO /d; /^(GRANT|REVOKE) /d; /^SET (SESSION )?ROLE /Id; /^SET SESSION AUTHORIZATION /Id'; }
+
 # external_prod_urls: "<app> <KEY> <url>" for every prod variable that is a postgres URL NOT on the shared Postgres.
 external_prod_urls() {
   local f app key val
@@ -135,6 +162,15 @@ declared_dbs() {
 
 # db_auto_wanted <comma-separated classes> <class>: does infra.yml ask for this class to be created on deploy?
 db_auto_wanted() { [[ $2 != prod && ,$1, == *,"$2",* ]]; }
+
+# app_auto_classes <app>: classes the operator (or the dashboard) wants databases created for on deploy, on top of
+# infra.yml's auto_create: $STATE_DIR/db-settings/<app>.env, AUTO_CREATE=preview,develop. Never prod.
+app_auto_classes() {
+  local f="${STATE_DIR:-/var/lib/infra}/db-settings/$1.env" v=""
+  [[ -f $f ]] && v=$(sed -n 's/^AUTO_CREATE=//p' "$f" | tail -n1 | tr -d "\"' ")
+  [[ $v =~ ^[a-z,]*$ ]] || v=""
+  echo "${v//prod/}"
+}
 
 db_is_created() { [[ -s $1/.db_password_$2 && ! -e $1/.db_wiped_$2 ]]; }   # stack_dir dbname
 
