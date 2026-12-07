@@ -14,7 +14,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ token: s
   if (!g) return NextResponse.redirect(`${base}/guest?expired=1`, 303);
   await q("UPDATE guest_links SET last_used_at = now() WHERE id = $1", [g.id]);
   let to = `${base}/guest?project=${g.project_id}`;
-  if (g.env) {
+  if (g.env && !g.env.includes(",")) {              // one preview: straight there; several: the guest page lists them
     const [j] = await q<{ url: string }>(`SELECT url FROM jobs WHERE project_id = $1 AND env = $2 AND status = 'succeeded'
                                            AND action IN ('deploy', 'redeploy') AND url <> '' ORDER BY finished_at DESC LIMIT 1`, [g.project_id, g.env]);
     if (j?.url) to = j.url;

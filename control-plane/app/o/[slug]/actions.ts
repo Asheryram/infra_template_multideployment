@@ -268,6 +268,11 @@ export async function saveAutoCreate(_: Result, f: FormData): Promise<Result> {
   });
 }
 
+/** The previews ticked in a form: every one ("all" ticked, or none ticked) is stored as an empty list. */
+function chosenEnvs(f: FormData) {
+  return f.get("all_envs") === "on" ? [] : f.getAll("env").map(String);
+}
+
 export async function savePreviewAccess(_: Result, f: FormData): Promise<Result> {
   const u = await me();
   return guarded(async () => {
@@ -288,7 +293,11 @@ export async function groupAction(_: Result, f: FormData): Promise<Result> {
     const op = field(f, "op");
     if (op === "create") await createGroup(o, u.login, field(f, "name"));
     else if (op === "delete") await deleteGroup(o, u.login, field(f, "group"));
-    else if (op === "add" || op === "remove") await setGroupMember(o, u.login, field(f, "group"), field(f, "user"), op === "add");
+    else if (op === "add") {
+      const users = [...new Set(f.getAll("user").map(String))].slice(0, 100);
+      if (users.length === 0) return { error: "Tick at least one person." };
+      for (const id of users) await setGroupMember(o, u.login, field(f, "group"), id, true);
+    } else if (op === "remove") await setGroupMember(o, u.login, field(f, "group"), field(f, "user"), false);
     else return { error: "unknown action" };
     revalidatePath(`/o/${o.slug}/groups`);
     return { ok: true };
@@ -304,7 +313,7 @@ export async function guestAction(_: Result, f: FormData): Promise<Result> {
       revalidatePath(`/o/${o.slug}/projects/${p.id}`);
       return { ok: true, message: "Withdrawn. Anyone using it loses access within an hour." };
     }
-    const link = await createGuestLink(o, p, u.id, u.login, field(f, "label"), field(f, "env"), Number(field(f, "hours")));
+    const link = await createGuestLink(o, p, u.id, u.login, field(f, "label"), chosenEnvs(f), Number(field(f, "hours")));
     revalidatePath(`/o/${o.slug}/projects/${p.id}`);
     return { ok: true, link };
   });
@@ -319,7 +328,7 @@ export async function tokenAction(_: Result, f: FormData): Promise<Result> {
       revalidatePath(`/o/${o.slug}/projects/${p.id}`);
       return { ok: true, message: "Revoked. The server refuses it within a minute." };
     }
-    const token = await createAgentToken(o, p, u.id, u.login, field(f, "name"), field(f, "env"), Number(field(f, "days")));
+    const token = await createAgentToken(o, p, u.id, u.login, field(f, "name"), chosenEnvs(f), Number(field(f, "days")));
     revalidatePath(`/o/${o.slug}/projects/${p.id}`);
     return { ok: true, token };
   });

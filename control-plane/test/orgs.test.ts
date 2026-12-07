@@ -35,6 +35,7 @@ before(async () => {
   await c.query(sql("006_preview_access.sql"));
   await c.query(sql("007_preview_access_layers.sql"));
   await c.query(sql("008_members_only_previews.sql"));
+  await c.query(sql("009_multi_env_access.sql"));
   await c.end();
   db = await import("../lib/db.ts");
   orgs = await import("../lib/orgs.ts");
@@ -501,21 +502,28 @@ test("members: everyone, or owners/admins plus chosen groups; group membership e
 test("guest links: expire, can be withdrawn, stop with a suspended org, never for prod", { skip }, async () => {
   const x = await acc();
   const a = await withEnvs("admin", ["pr-3"]);
-  const link = await x.createGuestLink(a.org, a.p, a.member, "a", "Ama at Acme", "", 72);
+  const link = await x.createGuestLink(a.org, a.p, a.member, "a", "Ama at Acme", [], 72);
   const token = link.split("/g/")[1];
   const g = await x.guestLink(token);
   assert.equal(g?.label, "Ama at Acme");
-  assert.equal(await code(x.createGuestLink(a.org, a.p, a.member, "a", "x", "prod", 1)), 403);
-  assert.equal(await code(x.createGuestLink(a.org, a.p, a.member, "a", "x", "", 24 * 31)), 403);
+  assert.equal(await code(x.createGuestLink(a.org, a.p, a.member, "a", "x", ["prod"], 1)), 403);
+  // several chosen previews: stored sorted and de-duplicated, checked one by one
+  await x.createGuestLink(a.org, a.p, a.member, "a", "two previews", ["pr-7", "pr-3", "pr-7"], 24);
+  const [two] = await db.q<{ env: string }>("SELECT env FROM guest_links WHERE label = 'two previews'");
+  assert.equal(two.env, "pr-3,pr-7");
+  assert.ok(x.covers(two.env, "pr-7") && x.covers(two.env, "pr-3") && !x.covers(two.env, "pr-70") && x.covers("", "pr-1"));
+  assert.equal(await code(x.createGuestLink(a.org, a.p, a.member, "a", "x", ["pr-1", "prod"], 1)), 403);
+  assert.equal(await code(x.createGuestLink(a.org, a.p, a.member, "a", "x", ["pr-1,pr-2"], 1)), 403);   // no smuggled lists
+  assert.equal(await code(x.createGuestLink(a.org, a.p, a.member, "a", "x", [], 24 * 31)), 403);
   await db.q("UPDATE organizations SET suspended_at = now() WHERE id = $1", [a.org.id]);
   assert.equal(await x.guestLink(token), null);
   await db.q("UPDATE organizations SET suspended_at = NULL WHERE id = $1", [a.org.id]);
-  const [row] = await x.listGuestLinks(a.p.id);
+  const row = (await x.listGuestLinks(a.p.id)).find((l) => l.label === "Ama at Acme")!;
   await x.revokeGuestLink(a.org, a.p, "a", row.id);
   assert.equal(await x.guestLink(token), null);
   assert.equal(await x.guestLink("igl_not-a-real-token-at-all-xx"), null);
   const m = await withEnvs("maintainer", []);
-  assert.equal(await code(x.createGuestLink(m.org, m.p, m.member, "m", "x", "", 1)), 403);
+  assert.equal(await code(x.createGuestLink(m.org, m.p, m.member, "m", "x", [], 1)), 403);
 });
 
 test("agent tokens: signed for one server and project, revocable, and refused after the project is deleted", { skip }, async () => {
@@ -524,16 +532,16 @@ test("agent tokens: signed for one server and project, revocable, and refused af
   const { jwtVerify, createLocalJWKSet } = await import("jose");
   const passes = await import("../lib/passes.ts");
   const a = await withEnvs("admin", []);
-  const t = await x.createAgentToken(a.org, a.p, a.member, "a", "e2e bot", "", 30);
+  const t = await x.createAgentToken(a.org, a.p, a.member, "a", "e2e bot", [], 30);
   const { payload } = await jwtVerify(t, createLocalJWKSet(await passes.jwks()), { audience: `server:${a.p.server_id}` });
   assert.equal(payload.typ, "agent");
   assert.equal(payload.app, "shop");
   assert.equal(payload.sub, "token:e2e bot");
-  assert.equal(await code(x.createAgentToken(a.org, a.p, a.member, "a", "x", "", 91)), 403);
+  assert.equal(await code(x.createAgentToken(a.org, a.p, a.member, "a", "x", [], 91)), 403);
   assert.deepEqual(await x.revokedFor(a.p.server_id), []);
   await x.revokeAgentToken(a.org, a.p, "a", payload.jti!);
   assert.deepEqual(await x.revokedFor(a.p.server_id), [payload.jti]);
-  const t2 = await x.createAgentToken(a.org, a.p, a.member, "a", "other", "", 7);
+  const t2 = await x.createAgentToken(a.org, a.p, a.member, "a", "other", [], 7);
   const jti2 = JSON.parse(Buffer.from(t2.split(".")[1], "base64url").toString()).jti;
   await db.q("DELETE FROM projects WHERE id = $1", [a.p.id]);
   assert.deepEqual((await x.revokedFor(a.p.server_id)).sort(), [payload.jti, jti2].sort());

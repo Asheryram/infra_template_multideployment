@@ -9,6 +9,21 @@ function Message({ r }: { r: Result }) {
   return null;
 }
 const Hidden = ({ v }: { v: Record<string, string> }) => <>{Object.entries(v).map(([k, x]) => <input key={k} type="hidden" name={k} value={x} />)}</>;
+const envLabel = (list: string) => (list ? list.split(",").join(", ") : "all previews");
+
+/** Tick the previews a link or token covers; "all" also covers previews opened later. */
+function PickPreviews({ envs }: { envs: string[] }) {
+  const [all, setAll] = useState(envs.length === 0);
+  return (<fieldset className="pick">
+    <legend>Previews</legend>
+    <label className="check"><input type="checkbox" name="all_envs" checked={all} onChange={(e) => setAll(e.target.checked)} />
+      {" "}All previews <span className="muted">(including future ones)</span></label>
+    {!all && (envs.length === 0
+      ? <p className="hint">No previews are running. Tick &quot;All previews&quot; to cover the ones that open later.</p>
+      : <span className="checks">{envs.map((e) => (
+          <label key={e} className="check"><input type="checkbox" name="env" value={e} /> {e}</label>))}</span>)}
+  </fieldset>);
+}
 
 // ── groups page ─────────────────────────────────────────────────────────────────────────────────────────────────────
 export function NewGroup({ org }: { org: string }) {
@@ -31,9 +46,11 @@ export function GroupCard({ org, group, others, canManage }: {
           {canManage && <form action={action} className="inline"><Hidden v={{ org, op: "remove", group: group.id, user: m.user_id }} />
             {" "}<button className="quiet danger" disabled={pending}>Remove</button></form>}</li>))}</ul>)}
     {canManage && (<div className="actions">
-      {others.length > 0 && <form action={action} className="inline copy"><Hidden v={{ org, op: "add", group: group.id }} />
-        <select name="user" aria-label={`Add to ${group.name}`}>{others.map((o) => <option key={o.user_id} value={o.user_id}>{o.login}</option>)}</select>
-        <button className="small">Add</button></form>}
+      {others.length > 0 && <AddPanel label={`Add people to ${group.name}`}>
+        <form className="stack" action={action}><Hidden v={{ org, op: "add", group: group.id }} />
+          <fieldset className="pick"><legend>Members of the organization</legend><span className="checks">{others.map((o) => (
+            <label key={o.user_id} className="check"><input type="checkbox" name="user" value={o.user_id} /> {o.login}</label>))}</span></fieldset>
+          <button className="small" disabled={pending}>Add selected</button></form></AddPanel>}
       <form action={action} className="inline" onSubmit={(e) => { if (!confirm(`Delete the group ${group.name}? Projects that use it stop letting its members in.`)) e.preventDefault(); }}>
         <Hidden v={{ org, op: "delete", group: group.id }} /><button className="quiet danger small" disabled={pending}>Delete group</button></form>
     </div>)}
@@ -73,7 +90,7 @@ export function GuestLinks({ org, project, envs, links }: {
   const [r, action, pending] = useActionState(guestAction, null);
   return (<>
     <List empty="No share links yet.">{links.map((l) => (
-      <Row key={l.id} title={l.label} badge={<Badge tone={l.active ? "info" : "idle"}>{l.env || "all previews"}</Badge>}
+      <Row key={l.id} title={l.label} badge={<Badge tone={l.active ? "info" : "idle"}>{envLabel(l.env)}</Badge>}
         sub={`${l.active ? `expires ${ago(l.expires_at)}` : "expired"} · used ${ago(l.last_used_at)}`}
         right={l.active ? <form action={action} className="inline"><Hidden v={{ org, project, op: "revoke", id: l.id }} />
           <button className="quiet danger">Withdraw</button></form> : undefined} />))}
@@ -81,7 +98,7 @@ export function GuestLinks({ org, project, envs, links }: {
     <AddPanel label="Create a share link">
     <form className="row" action={action}><Hidden v={{ org, project, op: "create" }} />
       <label>For<input name="label" placeholder="Client: Ama at Acme" required maxLength={60} /></label>
-      <label>Previews<select name="env"><option value="">all previews</option>{envs.map((e) => <option key={e} value={e}>{e} only</option>)}</select></label>
+      <PickPreviews envs={envs} />
       <label>Expires after<select name="hours" defaultValue="72">{HOURS.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></label>
       <button className="small" disabled={pending}>Create link</button></form>
     </AddPanel>
@@ -97,7 +114,7 @@ export function AgentTokens({ org, project, envs, tokens, previewUrl }: {
   const [r, action, pending] = useActionState(tokenAction, null);
   return (<>
     <List empty="No tokens yet.">{tokens.map((t) => (
-      <Row key={t.jti} title={t.name} badge={<Badge tone={t.active ? "info" : "idle"}>{t.env || "all previews"}</Badge>}
+      <Row key={t.jti} title={t.name} badge={<Badge tone={t.active ? "info" : "idle"}>{envLabel(t.env)}</Badge>}
         sub={`${t.active ? `expires ${ago(t.expires_at)}` : "expired"} · by ${t.created_by ?? "?"}`}
         right={t.active ? <form action={action} className="inline" onSubmit={(e) => { if (!confirm(`Revoke ${t.name}?`)) e.preventDefault(); }}>
           <Hidden v={{ org, project, op: "revoke", jti: t.jti }} /><button className="quiet danger">Revoke</button></form> : undefined} />))}
@@ -105,7 +122,7 @@ export function AgentTokens({ org, project, envs, tokens, previewUrl }: {
     <AddPanel label="Create a token">
     <form className="row" action={action}><Hidden v={{ org, project, op: "create" }} />
       <label>Name<input name="name" placeholder="e2e tests" required maxLength={60} /></label>
-      <label>Previews<select name="env"><option value="">all previews</option>{envs.map((e) => <option key={e} value={e}>{e} only</option>)}</select></label>
+      <PickPreviews envs={envs} />
       <label>Expires after<select name="days" defaultValue="30"><option value="7">7 days</option><option value="30">30 days</option><option value="90">90 days</option></select></label>
       <button className="small" disabled={pending}>Create token</button></form>
     </AddPanel>

@@ -13,6 +13,21 @@ import { newToken, sha256 } from "./secrets";
 import type { Project } from "./vars";
 
 const ENV = /^[a-z0-9]([a-z0-9-]{0,28}[a-z0-9])?$/;
+
+/** A link's or token's previews, stored as '' (all, including future ones) or 'pr-4,pr-7'. */
+export function envList(envs: string[], what: string) {
+  const list = [...new Set(envs.map((e) => e.trim()).filter(Boolean))].sort();
+  if (list.length > 20) throw new Denied(403, "choose at most 20 previews, or all of them");
+  for (const e of list) {
+    if (!ENV.test(e)) throw new Denied(403, "bad environment");
+    if (!e.startsWith("pr-")) throw new Denied(403, `${what} are for previews`);
+  }
+  return list.join(",");
+}
+/** Does a stored list ('' = all) cover this environment? */
+export const covers = (list: string, env: string) => !list || list.split(",").includes(env);
+/** How a stored list reads in the dashboard. */
+export const envLabel = (list: string) => (list ? list.split(",").join(", ") : "all previews");
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const admin = (org: Org) => { if (!atLeast(org.role, "admin")) throw new Denied(403, "this needs the admin role"); };
 const who = (login: string) => `user:${login}`;
@@ -101,17 +116,16 @@ export async function memberMayOpen(userId: string, projectId: string): Promise<
 // ── guests ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 const MAX_GUEST_HOURS = 30 * 24;
 
-export async function createGuestLink(org: Org, p: Project, userId: string, login: string, label: string, env: string, hours: number) {
+export async function createGuestLink(org: Org, p: Project, userId: string, login: string, label: string, envs: string[], hours: number) {
   admin(org);
+  const env = envList(envs, "share links");
   label = label.trim();
   if (!label || label.length > 60) throw new Denied(403, "label: who it's for, 1 to 60 characters");
-  if (env && !ENV.test(env)) throw new Denied(403, "bad environment");
-  if (env === "prod") throw new Denied(403, "share links are for previews");
   if (!Number.isFinite(hours) || hours < 1 || hours > MAX_GUEST_HOURS) throw new Denied(403, "expiry: 1 hour to 30 days");
   const token = newToken("igl");
   await q(`INSERT INTO guest_links (project_id, label, env, token_hash, expires_at, created_by)
            VALUES ($1, $2, $3, $4, now() + make_interval(hours => $5), $6)`, [p.id, label, env, sha256(token), Math.floor(hours), userId]);
-  await audit(who(login), "guest:create", `${p.app} ${env || "all previews"} "${label}" ${Math.floor(hours)}h`, org.id);
+  await audit(who(login), "guest:create", `${p.app} ${envLabel(env)} "${label}" ${Math.floor(hours)}h`, org.id);
   return `${process.env.PUBLIC_URL ?? ""}/g/${token}`;
 }
 
@@ -142,18 +156,17 @@ export async function guestLink(token: string) {
 }
 
 // ── agents ──────────────────────────────────────────────────────────────────────────────────────────────────────────
-export async function createAgentToken(org: Org, p: Project, userId: string, login: string, name: string, env: string, days: number) {
+export async function createAgentToken(org: Org, p: Project, userId: string, login: string, name: string, envs: string[], days: number) {
   admin(org);
+  const env = envList(envs, "tokens");
   name = name.trim();
   if (!/^[A-Za-z0-9 ._-]{1,60}$/.test(name)) throw new Denied(403, "name: letters, digits, spaces, . _ -");
-  if (env && !ENV.test(env)) throw new Denied(403, "bad environment");
-  if (env === "prod") throw new Denied(403, "tokens are for previews");
   if (!Number.isFinite(days) || days < 1 || days > 90) throw new Denied(403, "expiry: 1 to 90 days");
   const jti = randomUUID(), expires = new Date(Date.now() + Math.floor(days) * 86400_000);
   const token = await issueAgentToken({ serverId: p.server_id, app: p.app, env, name, jti, expires });
   await q("INSERT INTO agent_tokens (jti, server_id, project_id, name, env, expires_at, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7)",
     [jti, p.server_id, p.id, name, env, expires, userId]);
-  await audit(who(login), "token:create", `${p.app} ${env || "all previews"} "${name}" ${Math.floor(days)}d`, org.id);
+  await audit(who(login), "token:create", `${p.app} ${envLabel(env)} "${name}" ${Math.floor(days)}d`, org.id);
   return token;
 }
 

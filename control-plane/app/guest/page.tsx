@@ -1,5 +1,5 @@
 import { cookies } from "next/headers";
-import { guestLink } from "@/lib/access";
+import { covers, guestLink } from "@/lib/access";
 import { liveEnvs } from "@/lib/vars";
 import { q } from "@/lib/db";
 import { OpenLink } from "../ui";
@@ -16,7 +16,7 @@ export default async function Guest({ searchParams }: { searchParams: Promise<{ 
     <div className="gate-card"><h1>This link has expired</h1>
       <p className="lead">Share links stop working when they expire or are withdrawn. Ask the person who sent it for a new one.</p></div>);
   const [p] = await q<{ app: string }>("SELECT app FROM projects WHERE id = $1", [project]);
-  const envs = (await liveEnvs(project)).filter((e) => e.env.startsWith("pr-") && e.url && (!g.env || e.env === g.env));
+  const envs = (await liveEnvs(project)).filter((e) => e.env.startsWith("pr-") && e.url && covers(g.env, e.env));
   return (
     <div className="gate-card">
       <h1>Previews of {p.app}</h1>

@@ -2,7 +2,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { currentUser, signIn } from "@/auth";
 import { audit, q } from "@/lib/db";
-import { guestLink, memberMayOpen } from "@/lib/access";
+import { covers, guestLink, memberMayOpen } from "@/lib/access";
 import { envHosts, issuePass } from "@/lib/passes";
 
 export const dynamic = "force-dynamic";
@@ -37,7 +37,7 @@ export default async function PreviewAuth({ searchParams }: { searchParams: Prom
   // 2. a guest with a share link for this project (and this preview, when the link names one)
   const token = (await cookies()).get(`ig_${p.id.replace(/-/g, "")}`)?.value;
   const g = token ? await guestLink(token) : null;
-  if (g && g.project_id === p.id && (!g.env || g.env === env) && env.startsWith("pr-")) await back(`guest:${g.label}`, "guest", new Date(g.expires_at));
+  if (g && g.project_id === p.id && covers(g.env, env) && env.startsWith("pr-")) await back(`guest:${g.label}`, "guest", new Date(g.expires_at));
 
   const here = `/preview-auth?${new URLSearchParams({ server, app, env, host, rd })}`;
   if (!u) return (

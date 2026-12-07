@@ -106,7 +106,8 @@ class AgentTokens(GateTest):
         any_preview, only_pr7 = agent_token(), agent_token(env="pr-7", jti="22222222-2222-4222-8222-222222222222")
         self.assertEqual(self.ask(token=any_preview), (200, {"X-Forwarded-User": "token:e2e bot"}))
         self.assertEqual(self.ask(token=only_pr7)[0], 200)
-        for bad in (agent_token(app="blog"), agent_token(server="5e1f0c2a-0000-4000-8000-000000000002"),
+        self.assertEqual(self.ask(token=agent_token(env="pr-3,pr-7,pr-9"))[0], 200)   # several chosen previews
+        for bad in (agent_token(env="pr-3,pr-9"), agent_token(env="pr-70"), agent_token(env="pr-7x,pr-1"), agent_token(app="blog"), agent_token(server="5e1f0c2a-0000-4000-8000-000000000002"),
                     agent_token(env="pr-8"), self.good, "garbage"):
             self.assertEqual(self.ask(token=bad)[0], 401)           # a person's pass isn't a token, nor the other way round
         self.assertEqual(self.ask(cookie=any_preview)[0], 302)

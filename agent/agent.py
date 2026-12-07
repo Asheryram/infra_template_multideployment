@@ -15,7 +15,7 @@ each secret in the browser to that key, so only this server can read it; the con
 """
 import base64, io, json, os, re, shutil, subprocess, sys, tarfile, time, urllib.error, urllib.request
 
-VERSION = "0.4.3"
+VERSION = "0.4.4"
 CP = os.environ.get("INFRA_CONTROL_PLANE", "").rstrip("/")
 KEY_FILE = os.environ.get("INFRA_AGENT_KEY_FILE", "/etc/infra/agent.key")
 CLI = os.environ.get("INFRA_CLI", "/opt/infra/bin/infra")
@@ -606,7 +606,7 @@ class Gate:
                     if attempt or str(e) != "unknown key or algorithm":
                         break
             ok = (c and c.get("typ") == "agent" and c.get("aud") == f"server:{self.server}" and c.get("app") == app
-                  and c.get("env") in ("", env) and c.get("jti") not in self.revoked)
+                  and (c.get("env") == "" or env in str(c.get("env")).split(",")) and c.get("jti") not in self.revoked)
             return (200, {"X-Forwarded-User": str(c.get("sub", ""))[:64]}) if ok else (401, {})
 
         parts = urlsplit(uri)

@@ -297,3 +297,8 @@ nav.tabs { top: 0; padding-top: 10px; padding-bottom: 10px; box-shadow: 0 1px 0 
 /* environment addresses: full, wrap anywhere on narrow screens, open in a new tab */
 .open-link { overflow-wrap: anywhere; word-break: break-word; font-family: var(--mono, ui-monospace, monospace); font-size: .9em; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+/* multi-select as checkboxes: which previews a link/token covers, who joins a group */
+fieldset.pick { border: 1px solid var(--line, #ddd); border-radius: 8px; padding: 8px 12px 4px; margin: 0; min-width: 0; flex-basis: 100%; }
+fieldset.pick legend { font-size: 13px; font-weight: 600; padding: 0 4px; }
+fieldset.pick span.checks { margin-top: 4px; }
