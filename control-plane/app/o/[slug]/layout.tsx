@@ -4,6 +4,7 @@ import { notFound, redirect } from "next/navigation";
 import { currentUser, signOut } from "@/auth";
 import { isPlatformAdmin } from "@/lib/admin";
 import { MainNav } from "./nav";
+import { Brand } from "../../ui";
 import { Denied, myOrgs, orgFor } from "@/lib/orgs";
 
 export const dynamic = "force-dynamic";
@@ -28,6 +29,7 @@ export default async function OrgLayout({ children, params }: { children: ReactN
     <>
       <header className="top">
         <div className="top-row">
+          <Brand />
           <details className="switcher grow">
             <summary>{org.name} <span className="muted">· {org.role}</span></summary>
             <ul>
@@ -36,7 +38,7 @@ export default async function OrgLayout({ children, params }: { children: ReactN
             </ul>
           </details>
           <form action={async () => { "use server"; await signOut({ redirectTo: "/" }); }}>
-            <button className="quiet avatar-btn" title={`Signed in as ${u.login}`}>{u.login} · Sign out</button></form>
+            <button className="avatar-btn" title={`Signed in as ${u.login}. Sign out`}><span className="avatar" aria-hidden="true">{u.login.slice(0, 1).toUpperCase()}</span><span className="avatar-name">{u.login}</span><span className="avatar-out">Sign out</span></button></form>
         </div>
         <MainNav links={links} />
       </header>

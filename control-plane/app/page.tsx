@@ -50,7 +50,7 @@ export default async function Home() {
   return (
     <div className="landing">
       <header className="l-top">
-        <span className="l-mark"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="currentColor" /><path d="M9 21l7-11 7 11" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" /></svg>Shiplet</span>
+        <span className="l-mark brand"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" className="brand-bg" /><path d="M9 19.5 16 9l7 10.5" className="brand-bow" /><path d="M7 23.5c3 0 3-1.6 6-1.6s3 1.6 6 1.6 3-1.6 6-1.6" className="brand-wave" /></svg><span>Shiplet</span></span>
       </header>
 
       <section className="l-hero">

@@ -93,7 +93,7 @@ export function Remove({ org, user, label }: { org: string; user: string; label:
   const [r, action, pending] = useActionState(remove, null);
   return (<>
     <form action={action} className="inline" onSubmit={(e) => { if (!confirm(label === "Leave" ? "Leave this organization?" : "Remove this person from the organization?")) e.preventDefault(); }}><input type="hidden" name="org" value={org} /><input type="hidden" name="user" value={user} />
-      <button className="quiet" disabled={pending}>{label}</button></form>
+      <button className="quiet danger" disabled={pending}>{label}</button></form>
     {r?.error && <p className="error">{r.error}</p>}
   </>);
 }

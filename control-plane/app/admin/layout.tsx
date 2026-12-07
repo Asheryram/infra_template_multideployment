@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { currentUser, signOut } from "@/auth";
 import { isPlatformAdmin } from "@/lib/admin";
 import { MainNav } from "../o/[slug]/nav";
+import { Brand } from "../ui";
 
 export const dynamic = "force-dynamic";
 
@@ -15,9 +16,10 @@ export default async function AdminLayout({ children }: { children: ReactNode })
     <>
       <header className="top">
         <div className="top-row">
+          <Brand />
           <span className="grow"><span className="badge">Platform admin</span></span>
           <form action={async () => { "use server"; await signOut({ redirectTo: "/" }); }}>
-            <button className="quiet avatar-btn">{u.login} · Sign out</button></form>
+            <button className="avatar-btn" title={`Signed in as ${u.login}. Sign out`}><span className="avatar" aria-hidden="true">{u.login.slice(0, 1).toUpperCase()}</span><span className="avatar-name">{u.login}</span><span className="avatar-out">Sign out</span></button></form>
         </div>
         <MainNav links={[["/admin", "Organizations"], ["/admin/people", "People"], ["/dashboard", "My dashboard"]]} />
       </header>

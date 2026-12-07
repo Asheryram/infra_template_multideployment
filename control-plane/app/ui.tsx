@@ -102,3 +102,11 @@ export function auditLine(a: { actor: string; action: string; detail: string }) 
 export function OpenLink({ url, label }: { url: string; label?: ReactNode }) {
   return <a className="open-link" href={url} target="_blank" rel="noopener noreferrer">{label ?? url.replace(/^https:\/\//, "")}<span aria-hidden="true"> ↗</span><span className="sr-only"> (opens in a new tab)</span></a>;
 }
+
+/** The Shiplet mark: a bow cutting a wave line. */
+export function Brand({ href = "/dashboard" }: { href?: string }) {
+  return (<Link href={href} className="brand" aria-label="Shiplet home">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" className="brand-bg" />
+      <path d="M9 19.5 16 9l7 10.5" className="brand-bow" /><path d="M7 23.5c3 0 3-1.6 6-1.6s3 1.6 6 1.6 3-1.6 6-1.6" className="brand-wave" /></svg>
+    <span>Shiplet</span></Link>);
+}

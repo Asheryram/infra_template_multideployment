@@ -31,10 +31,11 @@ export default async function Overview({ params }: { params: Promise<{ slug: str
 
   return (
     <>
-      <div className="page-head"><h1>{org.name}</h1><p>You are {org.role} here.</p></div>
+      <div className="page-head"><h1>{org.name}</h1>
+        <p>{projects.length} {projects.length === 1 ? "project" : "projects"}, {projects.reduce((n, p) => n + (p.envs ?? []).length, 0)} environments running on {servers.filter((s) => online(s.last_seen_at)).length} of {servers.length} {servers.length === 1 ? "server" : "servers"} online. You are {org.role} here.</p></div>
 
       <div className="card-head"><h2>Projects</h2></div>
-      {projects.length === 0 ? <p className="empty">No projects yet{canProjects && servers.length ? ": add one below." : "."}</p> : (
+      {projects.length === 0 && !(canProjects && servers.length > 0) ? <p className="empty">No projects yet.</p> : (
         <div className="tiles">
           {projects.map((p) => (
             <Link key={p.id} href={`/o/${org.slug}/projects/${p.id}`} className="tile">
@@ -44,9 +45,9 @@ export default async function Overview({ params }: { params: Promise<{ slug: str
                 : (p.envs ?? []).slice(0, 6).map((e) => <Badge key={e} tone={e === "prod" ? "good" : "info"}>{e}</Badge>)}
                 {(p.envs ?? []).length > 6 && <span className="kv">+{(p.envs ?? []).length - 6}</span>}</div>
             </Link>))}
+          {canProjects && servers.length > 0 && (
+            <div className="tile tile-new"><AddPanel label="Add a project" open={projects.length === 0}><AddProject org={org.slug} servers={servers} /></AddPanel></div>)}
         </div>)}
-      {canProjects && servers.length > 0 && (
-        <Card><AddPanel label="Add a project"><AddProject org={org.slug} servers={servers} /></AddPanel></Card>)}
 
       <Card title="Servers">
         <List empty="No servers yet.">
