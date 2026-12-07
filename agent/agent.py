@@ -15,7 +15,7 @@ each secret in the browser to that key, so only this server can read it; the con
 """
 import base64, io, json, os, re, shutil, subprocess, sys, tarfile, tempfile, threading, time, urllib.error, urllib.request
 
-VERSION = "0.5.0"
+VERSION = "0.5.1"
 CP = os.environ.get("INFRA_CONTROL_PLANE", "").rstrip("/")
 KEY_FILE = os.environ.get("INFRA_AGENT_KEY_FILE", "/etc/infra/agent.key")
 CLI = os.environ.get("INFRA_CLI", "/opt/infra/bin/infra")
@@ -529,6 +529,76 @@ def run_db(job, enc):
     return r
 
 
+# ── app output ─────────────────────────────────────────────────────────────────────────────────────────────────────
+# The dashboard's Logs page: the last lines each container of one environment wrote. Only containers labelled
+# infra.managed=true in that environment's own compose project are read (never anyone else's on a shared host), and
+# before anything leaves the server every value of this app's variables and database passwords is blanked, on top of
+# the usual credential patterns, because an app can print a secret in any shape.
+LOG_LINES = (100, 300, 1000)
+LOG_MAX = 20000
+
+
+def secret_values(app, env):
+    """Values that must never leave the server in app output: this app's variable values (secret or not, they're
+    cheap to blank and a "plain" one may still be private) and the environment's database passwords."""
+    vals = set()
+    root = infra_setting("SECRETS_ROOT", "/etc/infra/secrets")
+    for d in (os.path.join(root, app), os.path.join(DEPLOY_ROOT, app, env)):
+        try:
+            names = os.listdir(d)
+        except OSError:
+            continue
+        for n in names:
+            f = os.path.join(d, n)
+            if not os.path.isfile(f):
+                continue
+            try:
+                text = open(f, encoding="utf-8", errors="replace").read()
+            except OSError:
+                continue
+            if n.startswith(".db_password_"):
+                vals.add(text.strip())
+            elif n.endswith(".env"):
+                for line in text.splitlines():
+                    k, sep, v = line.partition("=")
+                    if sep and VAR_NAME.match(k.strip()):
+                        vals.add(v.strip().strip("'\""))
+    return sorted((v for v in vals if len(v) >= 6 and v.lower() not in ("true", "false", "production")), key=len, reverse=True)
+
+
+def blank(text, values):
+    for v in values:
+        text = text.replace(v, "***")
+    return redact(text)
+
+
+def run_logs(job):
+    app, env = job["app"], job["env"]
+    p = job.get("params") or {}
+    service, lines = str(p.get("service") or ""), p.get("lines") or 300
+    if not (NAME.match(app) and NAME.match(env)) or (service and not NAME.match(service)) or lines not in LOG_LINES:
+        return {"status": "failed", "output": "[agent] refused: bad environment, service or line count"}
+    stack = f"{infra_setting('STACK_PREFIX', 'infra')}-{app}-{env}"
+    q = subprocess.run(["docker", "ps", "-a", "--filter", f"label=com.docker.compose.project={stack}", "--filter", "label=infra.managed=true",
+                        "--format", '{{.Names}}\t{{.Label "com.docker.compose.service"}}\t{{.Status}}'],
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
+    rows = [r.split("\t") for r in q.stdout.splitlines() if r.count("\t") == 2] if q.returncode == 0 else []
+    rows = [r for r in rows if r[0].startswith(stack + "-") and (not service or r[1] == service)]
+    if not rows:
+        return {"status": "failed", "output": f"no containers found for {app}/{env}{' service ' + service if service else ''}"}
+    values = secret_values(app, env)
+    share = LOG_MAX // len(rows)
+    parts = []
+    for name, svc, status in sorted(rows, key=lambda r: r[1]):
+        r = subprocess.run(["docker", "logs", "--tail", str(lines), "--timestamps", name],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=60)
+        text = blank(ANSI.sub("", r.stdout), values).rstrip()
+        if len(text) > share:
+            text = "…" + text[-share:]
+        parts.append(f"── {svc} ({status})\n{text or '(no output)'}")
+    return {"status": "succeeded", "output": "\n\n".join(parts)}
+
+
 # ── preview gate ──────────────────────────────────────────────────────────────────────────────────────────────────
 # A small HTTP service Traefik asks before serving a preview (forwardAuth, platform/traefik/dynamic/preview-gate.yml.tmpl).
 # It runs in its own container (infra-preview-gate) without the Docker socket, read-only, as an unprivileged user. A request
@@ -841,6 +911,8 @@ def run(job, key, enc=None):
     try:
         if job["action"] == "db":
             raise _Done(run_db(job, enc))
+        if job["action"] == "logs":
+            raise _Done(run_logs(job))
         if job["action"] == "sync-vars":
             if not enc:
                 raise ValueError("this server has no encryption key (see the agent log)")

@@ -6,6 +6,7 @@ import { CAN, Denied, atLeast, orgFor } from "@/lib/orgs";
 import { listVars, liveEnvs, projectIn, roleForScope } from "@/lib/vars";
 import { lastInfo, previewData, roleFor } from "@/lib/databases";
 import { listAgentTokens, listGroups, listGuestLinks, previewGroups } from "@/lib/access";
+import { logsRole } from "@/lib/logs";
 import { CopyBlock, DeleteVariable, Destroy, PasteVariables, RegistryForm, Redeploy, RemoveProject, VariableForm } from "./forms";
 import { AGENTS_MD, INFRA_YML, WORKFLOW_YML, cpUrl, fill } from "@/lib/starter";
 import { AutoCreate, EnvDatabases, PreviewDataForm, Rebuild } from "./db-forms";
@@ -63,6 +64,7 @@ export default async function ProjectPage({ params, searchParams }: {
                 right={<>
                   {atLeast(org.role, e.env === "prod" ? "maintainer" : CAN.redeploy) && <Redeploy org={org.slug} project={p.id} env={e.env} />}
                   {e.env.startsWith("pr-") && atLeast(org.role, CAN.manageProjects) && <Destroy org={org.slug} project={p.id} env={e.env} />}
+                  {atLeast(org.role, logsRole(e.env)) && <a className="logs-link" href={`/o/${org.slug}/projects/${p.id}/logs?env=${e.env}`}>Logs</a>}
                 </>} />))}
           </List>
         </Card>)}
@@ -232,7 +234,7 @@ async function AccessTab({ org, p, envs, previews, isAdmin }: { org: O; p: P; en
 
 async function ActivityTab({ org, p }: { org: O; p: P }) {
   const jobs = await q<{ id: string; action: string; env: string; status: string; requested_by: string; params: { op?: string } | null; created_at: Date }>(
-    "SELECT id, action, env, status, requested_by, params, created_at FROM jobs WHERE project_id = $1 ORDER BY created_at DESC LIMIT 40", [p.id]);
+    "SELECT id, action, env, status, requested_by, params, created_at FROM jobs WHERE project_id = $1 AND action <> 'logs' ORDER BY created_at DESC LIMIT 40", [p.id]);
   return (
     <Card>
       <List empty="Nothing yet.">

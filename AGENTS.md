@@ -38,6 +38,7 @@ python3 local/test_console_injected_dbs.py
 python3 local/test_agent_vars.py      # needs control-plane/node_modules and python3-cryptography
 python3 local/test_agent_db.py        # same
 python3 local/test_preview_gate.py    # same
+python3 local/test_agent_logs.py
 python3 local/fuzz_test.py          # pip install hypothesis
 ```
 

@@ -1,0 +1,55 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { currentUser } from "@/auth";
+import { atLeast, orgFor } from "@/lib/orgs";
+import { latestLogs, logsRole } from "@/lib/logs";
+import { liveEnvs, projectIn } from "@/lib/vars";
+import { Refresh } from "../../../jobs/[id]/refresh";
+import { Card, StatusBadge, ago, who } from "../../../../../ui";
+import { AskLogs } from "./ask";
+
+export const dynamic = "force-dynamic";
+
+/** An environment's app output: the last lines its containers wrote, fetched from the server on request. */
+export default async function LogsPage({ params, searchParams }: {
+  params: Promise<{ slug: string; id: string }>; searchParams: Promise<{ env?: string }>;
+}) {
+  const [{ slug, id }, sp] = await Promise.all([params, searchParams]);
+  const u = (await currentUser())!;
+  const org = await orgFor(u.id, slug);
+  const p = await projectIn(org, id).catch(() => null);
+  if (!p) notFound();
+  const envs = (await liveEnvs(p.id)).map((e) => e.env).filter((e) => atLeast(org.role, logsRole(e)));
+  const env = sp.env && envs.includes(sp.env) ? sp.env : envs[0];
+  if (!env) return (<><Head org={org.slug} p={p} /><Card><p className="empty">Nothing is running that you can read the output of.</p></Card></>);
+  const j = await latestLogs(p, env);
+  const busy = j?.status === "queued" || j?.status === "running";
+  const fresh = j && Date.now() - new Date(j.created_at).getTime() < 120_000;
+  const oldAgent = j?.status === "failed" && /unknown action/.test(j.output);
+  return (
+    <>
+      <Head org={org.slug} p={p} />
+      <nav className="env-pills" aria-label="Environment">
+        {envs.map((e) => <Link key={e} href={`?env=${e}`} className={e === env ? "on" : undefined} aria-current={e === env ? "page" : undefined}>{e}</Link>)}
+      </nav>
+      <Card title={`${env}: latest output`} action={busy ? <Refresh /> : undefined}>
+        <AskLogs org={org.slug} project={p.id} env={env} auto={!fresh && !busy} lines={j?.params?.lines ?? 300} />
+        {j && <p className="row-sub">Asked by {who(j.requested_by)} {ago(j.created_at)} <StatusBadge status={j.status} /></p>}
+        {oldAgent
+          ? <p className="error">{p.server}&apos;s agent is too old to send app output. On the server: <code>sudo infra-agent-update</code></p>
+          : <pre className="log">{j ? (j.output || (busy ? "Waiting for the server…" : "No output.")) : "Asking the server…"}</pre>}
+        <p className="hint">The last lines each of the environment&apos;s containers wrote, newest at the bottom. Secrets are blanked on your
+          server before the lines leave it. Only the newest request is kept.</p>
+      </Card>
+    </>
+  );
+}
+
+function Head({ org, p }: { org: string; p: { id: string; app: string } }) {
+  return (
+    <div className="page-head">
+      <Link href={`/o/${org}/projects/${p.id}`} className="back">← {p.app}</Link>
+      <h1>Logs</h1>
+    </div>
+  );
+}

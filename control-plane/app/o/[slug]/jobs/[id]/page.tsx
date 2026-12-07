@@ -2,7 +2,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { currentUser } from "@/auth";
 import { q } from "@/lib/db";
-import { orgFor } from "@/lib/orgs";
+import { atLeast, orgFor } from "@/lib/orgs";
+import { logsRole } from "@/lib/logs";
 import { Refresh } from "./refresh";
 import { Card, OpenLink, StatusBadge, ago, what, who } from "../../../../ui";
 
@@ -20,6 +21,7 @@ export default async function JobPage({ params }: { params: Promise<{ slug: stri
             p.app, p.id AS project_id
        FROM jobs j JOIN projects p ON p.id = j.project_id WHERE j.id = $1 AND p.org_id = $2`, [id, org.id]);
   if (!j) notFound();
+  if (j.action === "logs" && !atLeast(org.role, logsRole(j.env))) notFound();   // app output: same rule as the Logs page
   const done = j.status === "succeeded" || j.status === "failed";
   const took = j.claimed_at && j.finished_at ? Math.max(1, Math.round((new Date(j.finished_at).getTime() - new Date(j.claimed_at).getTime()) / 1000)) : null;
   return (

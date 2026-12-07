@@ -37,7 +37,7 @@ export default async function Overview({ params }: { params: Promise<{ slug: str
          FROM projects p JOIN servers s ON s.id = p.server_id WHERE p.org_id = $1 ORDER BY p.app`, [org.id]),
     q<{ id: string; app: string; action: string; env: string; status: string; requested_by: string; params: { op?: string } | null; created_at: Date }>(
       `SELECT j.id, p.app, j.action, j.env, j.status, j.requested_by, j.params, j.created_at FROM jobs j JOIN projects p ON p.id = j.project_id
-        WHERE p.org_id = $1 ORDER BY j.created_at DESC LIMIT 12`, [org.id]),
+        WHERE p.org_id = $1 AND j.action <> 'logs' ORDER BY j.created_at DESC LIMIT 12`, [org.id]),
   ]);
   const online = (d: Date | null) => !!d && Date.now() - new Date(d).getTime() < 120_000;
 

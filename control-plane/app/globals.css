@@ -501,3 +501,10 @@ form.paste > button { justify-self: start; }
 .paste-list code { font-weight: 600; }
 .paste-value { flex: 1; min-width: 0; color: var(--mist); font: 13px var(--mono); overflow-wrap: anywhere; }
 .paste-list label.check input { width: 18px; flex: 0 0 18px; }
+
+/* Logs */
+a.logs-link { color: var(--sky); font-weight: 600; font-size: 13.5px; text-decoration: none; }
+a.logs-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.env-pills { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
+.env-pills a { padding: 6px 12px; border: 1px solid var(--rope); border-radius: 999px; color: var(--mist); text-decoration: none; font: 13px var(--mono); }
+.env-pills a.on { border-color: var(--beacon); color: var(--foam); background: rgba(255, 179, 71, .08); }

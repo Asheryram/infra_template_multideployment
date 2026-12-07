@@ -41,6 +41,7 @@ before(async () => {
   await c.query(sql("012_server_metrics.sql"));
   await c.query(sql("013_repo_lookup_pull_token.sql"));
   await c.query(sql("014_registry_login.sql"));
+  await c.query(sql("015_logs.sql"));
   await c.end();
   db = await import("../lib/db.ts");
   orgs = await import("../lib/orgs.ts");
@@ -332,6 +333,26 @@ test("pasted variables are saved together or not at all, with the same rules as 
   }
   assert.equal((await vars.listVars(m.p.id)).some((r) => r.name === "NEW"), false);
   assert.equal(await code(vars.setMany(m.org, m.p, m.member, "m", "prod", [{ name: "A", secret: false, value: "1" }])), 403);  // role still applies
+});
+
+test("logs: maintainers read previews, only admins production, only running environments, newest request kept", { skip }, async () => {
+  const logs = await import("../lib/logs");
+  const m = await projectWithServer("maintainer");
+  const live = (env: string) => db.q("INSERT INTO jobs (project_id, server_id, action, env, status, finished_at) VALUES ($1, $2, 'deploy', $3, 'succeeded', now())",
+    [m.p.id, m.p.server_id, env]);
+  await live("pr-3"); await live("prod");
+  assert.equal(await code(logs.requestLogs(m.org, m.p, "m", "pr-9")), 403);          // not running
+  assert.equal(await code(logs.requestLogs(m.org, m.p, "m", "prod")), 403);          // production needs an admin
+  assert.equal(await code(logs.requestLogs(m.org, m.p, "m", "pr-3", "", 5000)), 403); // line counts are fixed
+  const first = await logs.requestLogs(m.org, m.p, "m", "pr-3");
+  await db.q("UPDATE jobs SET status = 'succeeded', output = 'old lines' WHERE id = $1", [first]);
+  const second = await logs.requestLogs(m.org, m.p, "m", "pr-3", "api", 100);
+  const rows = await db.q<{ id: string }>("SELECT id FROM jobs WHERE project_id = $1 AND action = 'logs'", [m.p.id]);
+  assert.deepEqual(rows.map((r) => r.id), [second]);                                // the old answer is gone
+  assert.deepEqual((await logs.latestLogs(m.p, "pr-3"))?.params, { service: "api", lines: 100 });
+  const a = await projectWithServer("admin");
+  await db.q("INSERT INTO jobs (project_id, server_id, action, env, status, finished_at) VALUES ($1, $2, 'deploy', 'prod', 'succeeded', now())", [a.p.id, a.p.server_id]);
+  assert.ok(await logs.requestLogs(a.org, a.p, "a", "prod"));
 });
 
 test("changes bump the version and queue exactly one delivery with the latest values", { skip }, async () => {

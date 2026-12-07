@@ -24,7 +24,7 @@ export default function Docs() {
         <a href="#before">Before you start</a><a href="#add">1. Add the project</a><a href="#files">2. Add the files</a>
         <a href="#pr">3. Open a pull request</a><a href="#infra-yml">infra.yml</a><a href="#dockerfile">Dockerfile</a>
         <a href="#registries">Other registries</a><a href="#own-workflow">Your own workflow</a>
-        <a href="#deploys">What deploys</a><a href="#variables">Variables and secrets</a><a href="#databases">Databases</a>
+        <a href="#deploys">What deploys</a><a href="#variables">Variables and secrets</a><a href="#logs">Logs</a><a href="#databases">Databases</a>
         <a href="#access">Who can open previews</a><a href="#agents">Coding agents</a><a href="#trouble">When something fails</a>
       </nav>
 
@@ -141,10 +141,20 @@ CMD ["node", "server.js"]`}</pre>
           the file. Never put a secret in those files: they&apos;re in git.</p>
       </section>
 
+      <section id="logs"><h2>Logs</h2>
+        <p>Project → Environments → <b>Logs</b> on an environment: the last lines its containers wrote (100, 300 or 1000 each),
+          fetched from your server when you ask. Values of your variables and database passwords are blanked on the server
+          before the lines leave it. Previews, develop and staging: maintainers. Production: admins. Only the newest request
+          is kept. Needs agent 0.5.1 or later (<code>sudo infra-agent-update</code>).</p>
+      </section>
+
       <section id="databases"><h2>Databases</h2>
         <p>Project → Databases. New previews start empty, or from <b>preview data</b>: a copy of another environment, a dump file or a
           Postgres URL, cleaned by your own SQL and checked before any preview sees it. Real production data never goes to a
-          preview any other way. Each preview database is limited in size (2 GB by default): past it, it turns read-only until reset.</p>
+          preview any other way. Each preview database is limited in size (2 GB by default): past it, it turns read-only until reset.
+          Connections are capped per database: 5 in a preview, 10 in develop, 20 in staging, none in production. Size your
+          app&apos;s pool to fit (Prisma: add <code>connection_limit=3</code> to the URL); a bigger pool fails with &quot;too many
+          connections&quot; under load.</p>
       </section>
 
       <section id="access"><h2>Who can open previews</h2>

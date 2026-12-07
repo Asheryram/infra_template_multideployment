@@ -9,6 +9,7 @@ import { createAgentToken, createGroup, createGuestLink, deleteGroup, revokeAgen
   setPreviewMembers } from "@/lib/access";
 import { dbAction, rebuildPreviewData, setAutoCreate, setPreviewData, type PreviewSource } from "@/lib/databases";
 import { NAME, REPO, checkTracking } from "@/lib/rules";
+import { requestLogs } from "@/lib/logs";
 import { newToken, sha256 } from "@/lib/secrets";
 
 export type Result = { ok?: boolean; error?: string; command?: string; projectId?: string; link?: string; message?: string; token?: string } | null;
@@ -210,6 +211,17 @@ export async function saveVariables(_: Result, f: FormData): Promise<Result> {
     await setMany(o, p, u.id, u.login, scope, items);
     revalidatePath(`/o/${o.slug}/projects/${p.id}`);
     return { ok: true, message: `${items.length} variable${items.length === 1 ? "" : "s"} saved for ${scope}. They reach the server in a few seconds; redeploy to apply them.` };
+  });
+}
+
+/** Ask the server for an environment's latest app output (the page then shows it when it arrives). */
+export async function askLogs(_: Result, f: FormData): Promise<Result> {
+  const u = await me();
+  return guarded(async () => {
+    const { o, p } = await projectFor(u, f);
+    await requestLogs(o, p, u.login, field(f, "env"), field(f, "service"), Number(field(f, "lines") || 300));
+    revalidatePath(`/o/${o.slug}/projects/${p.id}/logs`);
+    return { ok: true };
   });
 }
 

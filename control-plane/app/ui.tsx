@@ -75,6 +75,7 @@ export function what(j: { action: string; env: string; params?: { op?: string; s
   if (j.action === "deploy") return `deployed ${j.env}`;
   if (j.action === "redeploy") return `redeployed ${j.env}`;
   if (j.action === "destroy") return `removed ${j.env}`;
+  if (j.action === "logs") return `read the output of ${j.env}`;
   if (j.action === "db") {
     const op = j.params?.op ?? j.env;
     return ({ info: `checked databases of ${j.env}`, create: `created databases of ${j.env}`, wipe: `wiped data of ${j.env}`,
