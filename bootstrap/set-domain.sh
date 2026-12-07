@@ -31,9 +31,11 @@ echo "    both point at $me"
 
 read -rsp "Cloudflare API token (Edit zone DNS, input hidden): " token; echo
 [[ $token =~ ^[A-Za-z0-9_-]{30,}$ ]] || die "that doesn't look like a Cloudflare API token"
-code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" https://api.cloudflare.com/client/v4/user/tokens/verify)
-[[ $code == 200 ]] || die "Cloudflare rejected the token (HTTP $code)"
-echo "    token accepted by Cloudflare"
+# Works for personal and account tokens alike: the token must be able to see the zone it will edit.
+zone=$(awk -F. '{print $(NF-1)"."$NF}' <<< "$DOMAIN")
+found=$(curl -s -H "Authorization: Bearer $token" "https://api.cloudflare.com/client/v4/zones?name=$zone" | grep -o '"name":"'"$zone"'"' | head -n1 || true)
+[[ -n $found ]] || die "Cloudflare doesn't let this token see $zone: give it Zone · DNS · Edit and Zone · Zone · Read on $zone (and, if you set an IP filter, this server's IP $me)"
+echo "    token can manage $zone"
 
 say "updating $INV"
 set_var() {   # key value: replace or append, keeping everything else
