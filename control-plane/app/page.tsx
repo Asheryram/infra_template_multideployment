@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 import { auth, signIn } from "@/auth";
 
 export const metadata = {
-  title: "Previews for every pull request, on your own server",
+  title: "Shiplet: a running app for every pull request, on your own server",
   description: "Every pull request becomes a running app with its own database, on your server. Built for reviewing what coding agents ship.",
 };
 
@@ -50,7 +50,7 @@ export default async function Home() {
   return (
     <div className="landing">
       <header className="l-top">
-        <span className="l-mark"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="currentColor" /><path d="M9 21l7-11 7 11" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" /></svg>infra</span>
+        <span className="l-mark"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="currentColor" /><path d="M9 21l7-11 7 11" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" /></svg>Shiplet</span>
       </header>
 
       <section className="l-hero">
