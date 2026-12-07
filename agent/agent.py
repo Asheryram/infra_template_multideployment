@@ -77,7 +77,24 @@ def extract_bundle(b64, job_id):
         members = t.getmembers()
         if len(members) > 200 or sum(m.size for m in members) > 2 * 1024 * 1024:
             raise ValueError("bundle has too many or too large files")
-        t.extractall(d, filter="data")      # rejects absolute paths, '..', links out, devices
+        # Checked by hand rather than with extractall(filter="data"), which older Python 3.11 builds (Debian 12) lack.
+        # Only plain files and directories, all inside d: no links, devices, absolute paths or '..'.
+        root = os.path.realpath(d)
+        for m in members:
+            target = os.path.realpath(os.path.join(root, m.name))
+            if not (m.isfile() or m.isdir()) or os.path.isabs(m.name) or ".." in m.name.split("/") \
+                    or (target != root and not target.startswith(root + os.sep)):
+                raise ValueError(f"bundle entry not allowed: {m.name!r}")
+        for m in members:
+            target = os.path.realpath(os.path.join(root, m.name))
+            if m.isdir():
+                os.makedirs(target, mode=0o700, exist_ok=True)
+                continue
+            os.makedirs(os.path.dirname(target), mode=0o700, exist_ok=True)
+            src = t.extractfile(m)
+            with open(target, "wb") as out:
+                shutil.copyfileobj(src, out)
+            os.chmod(target, 0o600)
     if not os.path.isfile(os.path.join(d, "infra.yml")):
         raise ValueError("bundle has no infra.yml at its root")
     return d
