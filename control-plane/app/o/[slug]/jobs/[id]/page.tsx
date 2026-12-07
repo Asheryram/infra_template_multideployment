@@ -4,7 +4,7 @@ import { currentUser } from "@/auth";
 import { q } from "@/lib/db";
 import { orgFor } from "@/lib/orgs";
 import { Refresh } from "./refresh";
-import { Card, StatusBadge, ago, what, who } from "../../../../ui";
+import { Card, OpenLink, StatusBadge, ago, what, who } from "../../../../ui";
 
 export const dynamic = "force-dynamic";
 
@@ -29,7 +29,7 @@ export default async function JobPage({ params }: { params: Promise<{ slug: stri
         <h1>{what(j).replace(/^./, (c) => c.toUpperCase())} <StatusBadge status={j.status} /></h1>
         <p>{who(j.requested_by)} · {ago(j.created_at)}{took ? ` · took ${took < 120 ? `${took}s` : `${Math.round(took / 60)} min`}` : ""}
           {j.tag && <> · <code>{j.tag.replace(/^sha-/, "").slice(0, 7)}</code></>}
-          {j.url && <> · <a href={j.url}>open</a></>}</p>
+          {j.url && <> · <OpenLink url={j.url} /></>}</p>
       </div>
       <Card title="Server output" action={!done ? <Refresh /> : undefined}>
         <pre className="log">{j.output || (j.status === "queued" ? "Waiting for the server's agent to pick this up…" : "No output yet.")}</pre>

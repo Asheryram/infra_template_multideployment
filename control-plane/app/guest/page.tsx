@@ -2,6 +2,7 @@ import { cookies } from "next/headers";
 import { guestLink } from "@/lib/access";
 import { liveEnvs } from "@/lib/vars";
 import { q } from "@/lib/db";
+import { OpenLink } from "../ui";
 
 export const dynamic = "force-dynamic";
 
@@ -21,6 +22,6 @@ export default async function Guest({ searchParams }: { searchParams: Promise<{ 
       <h1>Previews of {p.app}</h1>
       <p className="lead">Shared with <b>{g.label}</b> until {new Date(g.expires_at).toISOString().slice(0, 16).replace("T", " ")} UTC.</p>
       {envs.length === 0 ? <p className="muted">No previews are running right now.</p> : (
-        <ul className="plain">{envs.map((e) => <li key={e.env}><a href={e.url}>{e.env}</a></li>)}</ul>)}
+        <ul className="plain">{envs.map((e) => <li key={e.env}>{e.env}: <OpenLink url={e.url!} /></li>)}</ul>)}
     </div>);
 }

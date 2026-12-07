@@ -47,8 +47,7 @@ export function MembersAccess({ org, project, orgName, access, members, groups, 
   groups: { id: string; name: string; count: number }[]; chosen: string[];
 }) {
   const [r, action, pending] = useActionState(savePreviewAccess, null);
-  const initial = access === "password" ? "password" : members;
-  const [mode, setMode] = useState(initial);
+  const [mode, setMode] = useState(members);
   return (<>
     <form className="stack" action={action}><Hidden v={{ org, project }} />
       <label className={`choice${mode === "all" ? " on" : ""}`}><input type="radio" name="access" value="all" checked={mode === "all"} onChange={() => setMode("all")} />
@@ -60,8 +59,6 @@ export function MembersAccess({ org, project, orgName, access, members, groups, 
             : <span className="checks">{groups.map((g) => (
                 <label key={g.id} className="check"><input type="checkbox" name="group" value={g.id} defaultChecked={chosen.includes(g.id)} /> {g.name} <span className="muted">({g.count})</span></label>))}</span>)}
         </span></label>
-      <label className={`choice${mode === "password" ? " on" : ""}`}><input type="radio" name="access" value="password" checked={mode === "password"} onChange={() => setMode("password")} />
-        <span><b>Shared password</b><br /><span className="hint">The server&apos;s single preview password. Guest links and tokens don&apos;t apply.</span></span></label>
       <button className="small" disabled={pending}>Save</button>
     </form>
     <Message r={r} />

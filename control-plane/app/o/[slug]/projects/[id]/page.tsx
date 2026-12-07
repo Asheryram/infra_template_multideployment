@@ -9,7 +9,7 @@ import { listAgentTokens, listGroups, listGuestLinks, previewGroups } from "@/li
 import { DeleteVariable, Destroy, Redeploy, RemoveProject, VariableForm } from "./forms";
 import { AutoCreate, EnvDatabases, PreviewDataForm, Rebuild } from "./db-forms";
 import { AgentTokens, GuestLinks, MembersAccess } from "../../access-forms";
-import { AddPanel, Badge, Card, List, Row, StatusBadge, Tabs, ago, what, who } from "../../../../ui";
+import { AddPanel, Badge, Card, List, OpenLink, Row, StatusBadge, Tabs, ago, what, who } from "../../../../ui";
 
 export const dynamic = "force-dynamic";
 
@@ -46,9 +46,9 @@ export default async function ProjectPage({ params, searchParams }: {
           <List empty={<>Nothing running yet. Open a pull request or push to <code>{p.prod_branch}</code>.</>}>
             {envs.map((e) => (
               <Row key={e.env}
-                title={e.url ? <a href={e.url}>{e.env}</a> : e.env}
+                title={e.env}
                 badge={<Badge tone={e.env === "prod" ? "good" : "info"}>{e.env === "prod" ? "production" : e.env.startsWith("pr-") ? "preview" : e.env}</Badge>}
-                sub={<>{e.tag ? <code>{e.tag.replace(/^sha-/, "").slice(0, 7)}</code> : "same image"} · updated {ago(e.at)}</>}
+                sub={<>{e.url && <><OpenLink url={e.url} /><br /></>}{e.tag ? <code>{e.tag.replace(/^sha-/, "").slice(0, 7)}</code> : "same image"} · updated {ago(e.at)}</>}
                 right={<>
                   {atLeast(org.role, e.env === "prod" ? "maintainer" : CAN.redeploy) && <Redeploy org={org.slug} project={p.id} env={e.env} />}
                   {e.env.startsWith("pr-") && atLeast(org.role, CAN.manageProjects) && <Destroy org={org.slug} project={p.id} env={e.env} />}
@@ -144,24 +144,21 @@ async function DatabasesTab({ org, p, envs, envNames, canEdit, isAdmin }: {
 }
 
 async function AccessTab({ org, p, envs, previews, isAdmin }: { org: O; p: P; envs: Awaited<ReturnType<typeof liveEnvs>>; previews: string[]; isAdmin: boolean }) {
-  if (!isAdmin) return (<Card title="Who can open previews"><p>{p.preview_access === "password" ? "The server's shared preview password."
-    : p.preview_members === "all" ? `Everyone in ${org.name}, signed in with GitHub.` : "Owners, admins and chosen groups."}</p><p className="row-sub">Admins change this.</p></Card>);
+  if (!isAdmin) return (<Card title="Who can open previews"><p>{p.preview_members === "all" ? `Everyone in ${org.name}, signed in with GitHub.` : "Owners, admins and chosen groups."}</p><p className="row-sub">Admins change this.</p></Card>);
   const [groups, chosen, guests, tokens] = await Promise.all([listGroups(org.id), previewGroups(p.id), listGuestLinks(p.id), listAgentTokens(p.id)]);
   return (<>
     <Card title="Members">
       <MembersAccess org={org.slug} project={p.id} orgName={org.name} access={p.preview_access} members={p.preview_members}
         groups={groups.map((g) => ({ id: g.id, name: g.name, count: g.members.length }))} chosen={chosen} />
     </Card>
-    {p.preview_access === "members" && (<>
-      <Card title="Guests: share links">
-        <p className="row-sub">For people outside {org.name}. Anyone with the link gets in until it expires or you withdraw it.</p>
+    <Card title="Guests: share links">
+      <p className="row-sub">For people outside {org.name}. Anyone with the link gets in until it expires or you withdraw it.</p>
         <GuestLinks org={org.slug} project={p.id} envs={previews} links={guests} />
       </Card>
       <Card title="Agents: access tokens">
         <p className="row-sub">For coding agents and test runners: sent as the <code>X-Preview-Token</code> header, never passed to the app. Revoked within a minute.</p>
         <AgentTokens org={org.slug} project={p.id} envs={previews} tokens={tokens} previewUrl={envs.find((e) => e.env.startsWith("pr-"))?.url ?? ""} />
       </Card>
-    </>)}
   </>);
 }
 

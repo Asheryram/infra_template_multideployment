@@ -184,7 +184,7 @@ export async function setAutoCreate(org: Org, p: Project & { preview_access?: st
 
 export async function setPreviewAccess(org: Org, p: Project, login: string, access: string) {
   if (!atLeast(org.role, "admin")) throw new Denied(403, "changing who can open previews needs the admin role");
-  if (access !== "members" && access !== "password") throw new Denied(403, "unknown setting");
+  if (access !== "members") throw new Denied(403, "unknown setting: previews are always gated by the organization");
   await q("UPDATE projects SET preview_access = $2 WHERE id = $1", [p.id, access]);
   return pushSettings(org, p, login, `preview access ${access}`);
 }

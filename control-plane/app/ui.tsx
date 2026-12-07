@@ -97,3 +97,8 @@ export function auditLine(a: { actor: string; action: string; detail: string }) 
   };
   return `${actor} ${words[a.action] ?? a.action.replace(":", " ")} ${a.detail.replace(/ job=[0-9a-f-]+/, "")}`.trim();
 }
+
+/** An environment's address: shown in full (people copy and check it), opened in a new tab. */
+export function OpenLink({ url, label }: { url: string; label?: ReactNode }) {
+  return <a className="open-link" href={url} target="_blank" rel="noopener noreferrer">{label ?? url.replace(/^https:\/\//, "")}<span aria-hidden="true"> ↗</span><span className="sr-only"> (opens in a new tab)</span></a>;
+}

@@ -15,7 +15,7 @@ each secret in the browser to that key, so only this server can read it; the con
 """
 import base64, io, json, os, re, shutil, subprocess, sys, tarfile, time, urllib.error, urllib.request
 
-VERSION = "0.4.2"
+VERSION = "0.4.3"
 CP = os.environ.get("INFRA_CONTROL_PLANE", "").rstrip("/")
 KEY_FILE = os.environ.get("INFRA_AGENT_KEY_FILE", "/etc/infra/agent.key")
 CLI = os.environ.get("INFRA_CLI", "/opt/infra/bin/infra")
@@ -415,7 +415,7 @@ def apply_settings(app, auto_create, access):
     with open(tmp, "w") as fh:
         fh.write(f"# Managed by the control plane.\nAUTO_CREATE={','.join(classes)}\n")
     os.replace(tmp, os.path.join(d, f"{app}.env"))
-    if access in ("members", "password"):
+    if access == "members":                       # the only mode: a stale or forged "password" never downgrades the gate
         d = os.path.join(STATE_DIR, "access")
         os.makedirs(d, exist_ok=True)
         tmp = os.path.join(d, f"{app}.env.tmp")

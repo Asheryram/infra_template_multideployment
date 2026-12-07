@@ -7,7 +7,7 @@ import { CAN, Denied, addMemberByLogin, atLeast, createInvite, orgFor, removeMem
 import { deleteVar, liveEnvs, projectIn, setPlain, setSecret } from "@/lib/vars";
 import { createAgentToken, createGroup, createGuestLink, deleteGroup, revokeAgentToken, revokeGuestLink, setGroupMember,
   setPreviewMembers } from "@/lib/access";
-import { dbAction, rebuildPreviewData, setAutoCreate, setPreviewAccess, setPreviewData, type PreviewSource } from "@/lib/databases";
+import { dbAction, rebuildPreviewData, setAutoCreate, setPreviewData, type PreviewSource } from "@/lib/databases";
 import { NAME, REPO } from "@/lib/rules";
 import { newToken, sha256 } from "@/lib/secrets";
 
@@ -272,12 +272,8 @@ export async function savePreviewAccess(_: Result, f: FormData): Promise<Result>
   const u = await me();
   return guarded(async () => {
     const { o, p } = await projectFor(u, f);
-    const mode = field(f, "access");                     // all | groups | password
-    if (mode === "password") await setPreviewAccess(o, p, u.login, "password");
-    else {
-      await setPreviewMembers(o, p, u.login, mode, f.getAll("group").map(String));
-      if (p.preview_access !== "members") await setPreviewAccess(o, p, u.login, "members");
-    }
+    const mode = field(f, "access");                     // all | groups
+    await setPreviewMembers(o, p, u.login, mode, f.getAll("group").map(String));
     revalidatePath(`/o/${o.slug}/projects/${p.id}`);
     return { ok: true, message: "Saved. People get or lose access at their next sign-in (within an hour)." };
   });

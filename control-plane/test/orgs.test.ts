@@ -34,6 +34,7 @@ before(async () => {
   await c.query(sql("005_databases.sql"));
   await c.query(sql("006_preview_access.sql"));
   await c.query(sql("007_preview_access_layers.sql"));
+  await c.query(sql("008_members_only_previews.sql"));
   await c.end();
   db = await import("../lib/db.ts");
   orgs = await import("../lib/orgs.ts");
@@ -450,10 +451,12 @@ test("previews default to members; only admins change it, and the server is told
   assert.equal(await code(d.setPreviewAccess(m.org, m.p, "m", "password")), 403);
   const a = await withEnvs("admin", []);
   assert.equal(await code(d.setPreviewAccess(a.org, a.p, "a", "everyone")), 403);
-  await d.setPreviewAccess(a.org, a.p, "a", "password");
+  assert.equal(await code(d.setPreviewAccess(a.org, a.p, "a", "password")), 403);   // the shared password is gone
+  await assert.rejects(db.q("UPDATE projects SET preview_access = 'password' WHERE id = $1", [a.p.id]));   // the database refuses too
+  await d.setPreviewAccess(a.org, a.p, "a", "members");
   const [j] = await db.q<{ params: Record<string, unknown> }>(
     "SELECT params FROM jobs WHERE project_id = $1 AND params->>'op' = 'settings' ORDER BY created_at DESC LIMIT 1", [a.p.id]);
-  assert.deepEqual(j.params, { op: "settings", env: "settings", auto_create: ["preview"], preview_access: "password" });
+  assert.deepEqual(j.params, { op: "settings", env: "settings", auto_create: ["preview"], preview_access: "members" });
 });
 
 test("passes are only issued for the hosts an environment really serves", { skip }, async () => {
