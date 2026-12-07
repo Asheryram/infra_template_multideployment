@@ -1,0 +1,26 @@
+{
+  "name": "shiplet-video",
+  "private": true,
+  "type": "module",
+  "description": "The 30-second film on Shiplet's public page (Remotion).",
+  "scripts": {
+    "fonts": "mkdir -p public && cp ../control-plane/app/fonts/*.woff2 public/",
+    "studio": "npm run fonts && remotion studio src/index.ts",
+    "stills": "npm run fonts && node render.mjs still 130,235,390,525,650,735,815,905 out/still-%f.png",
+    "render": "npm run fonts && node render.mjs video out/shiplet.mp4 && ffmpeg -v error -y -ss 4.3 -i out/shiplet.mp4 -frames:v 1 -q:v 3 out/poster.jpg"
+  },
+  "dependencies": {
+    "@remotion/bundler": "^4.0.549",
+    "@remotion/cli": "^4.0.549",
+    "@remotion/renderer": "^4.0.549",
+    "@remotion/transitions": "^4.0.549",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "remotion": "^4.0.549",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.3",
+    "typescript": "^5.9.3"
+  }
+}
