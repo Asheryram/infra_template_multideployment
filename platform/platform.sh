@@ -232,7 +232,7 @@ ensure_keycloak_cert() {
 
 render_file() { # template → destination (atomic, so Traefik's watcher never sees half a file)
   envsubst "$VARS" < "$1" > "$2.tmp"
-  mv "$2.tmp" "$2"
+  mv -f "$2.tmp" "$2"   # -f: never prompt when an earlier run as another user owns the old file
 }
 
 render() {
