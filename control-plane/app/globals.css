@@ -476,3 +476,17 @@ table.docs-table td:first-child { color: var(--foam); width: 30%; white-space: n
   box-shadow: 0 0 0 1px rgba(52, 216, 190, .06), 0 50px 90px -40px rgba(0, 0, 0, .9), 0 0 90px -40px rgba(52, 216, 190, .3); }
 .l-film-video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; }
 @media (max-width: 640px) { .landing .l-film { padding-top: 40px; } .l-film-frame { border-radius: 12px; margin: 0 -4px; } }
+
+/* the product film: player, sound button, captions, transcript */
+.film { position: relative; }
+.film-video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; background: var(--abyss); }
+.film-video::cue { font-family: var(--sans); font-size: .95em; background: rgba(5, 11, 21, .78); color: var(--foam); }
+.film-sound { position: absolute; left: 16px; bottom: 16px; display: inline-flex; align-items: center; gap: 9px; padding: 10px 16px; border-radius: 999px;
+  font-size: 15px; box-shadow: 0 10px 30px -10px rgba(0, 0, 0, .7); }
+.film-len { font: 500 13px var(--mono); opacity: .75; }
+.film-transcript { margin-top: 16px; }
+.film-transcript summary { cursor: pointer; color: var(--sky); font-weight: 600; padding: 8px 0; }
+.film-transcript h3 { font-size: 15px; color: var(--mist); margin: 16px 0 4px; }
+.film-transcript p { color: var(--foam); margin: 0 0 4px; max-width: 70ch; }
+/* phones: the button goes under the picture, so it never covers the film or its captions */
+@media (max-width: 640px) { .film-sound { position: static; display: flex; justify-content: center; width: calc(100% - 20px); margin: 10px; } }

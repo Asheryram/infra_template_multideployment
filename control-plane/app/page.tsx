@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { auth, signIn } from "@/auth";
-import { IntroVideo } from "./intro-video";
+import { FilmPlayer } from "./film-player";
+import { FILM_TRANSCRIPT } from "@/lib/film-transcript";
 
 export const metadata = {
   title: "Shiplet: a running app for every pull request, on your own server",
@@ -74,16 +75,14 @@ export default async function Home() {
       </section>
 
       <section className="l-film" aria-labelledby="l-film-title">
-        <h2 id="l-film-title">What makes it different, in 30 seconds</h2>
-        <div className="l-film-frame"><IntroVideo /></div>
-        <ol id="l-film-words" className="sr-only">
-          <li>An agent opens a pull request; Shiplet deploys it and posts the preview link.</li>
-          <li>Every pull request gets its own app and its own database.</li>
-          <li>It runs on your server: the agent only calls out, no ports are opened.</li>
-          <li>No secrets to copy: GitHub vouches for your repository.</li>
-          <li>Preview data is shaped like production, cleaned by your SQL: never real people.</li>
-          <li>When a deploy fails, the reason goes back to the pull request and the agent fixes it.</li>
-        </ol>
+        <h2 id="l-film-title">See it in 90 seconds</h2>
+        <div className="l-film-frame"><FilmPlayer /></div>
+        <details className="film-transcript">
+          <summary>Read the transcript</summary>
+          {FILM_TRANSCRIPT.map((s) => (
+            <div key={s.title}><h3>{s.title}</h3>{s.lines.map((l) => <p key={l}>{l}</p>)}</div>))}
+          <p className="hint">Product screens in the film show sample data. Narration by a speech synthesiser; music composed for the film.</p>
+        </details>
       </section>
 
       <section className="l-why">

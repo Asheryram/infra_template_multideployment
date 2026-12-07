@@ -7,7 +7,12 @@
     "fonts": "mkdir -p public && cp ../control-plane/app/fonts/*.woff2 public/",
     "studio": "npm run fonts && remotion studio src/index.ts",
     "stills": "npm run fonts && node render.mjs still 130,235,390,525,650,735,815,905 out/still-%f.png",
-    "render": "npm run fonts && node render.mjs video out/shiplet.mp4 && ffmpeg -v error -y -ss 4.3 -i out/shiplet.mp4 -frames:v 1 -q:v 3 out/poster.jpg"
+    "render": "npm run fonts && node render.mjs video out/shiplet.mp4 && ffmpeg -v error -y -ss 4.3 -i out/shiplet.mp4 -frames:v 1 -q:v 3 out/poster.jpg",
+    "film:audio": "cd film-audio && mkdir -p audio/vo && python3 audio/voice.py && python3 timeline.py && python3 audio/score.py && python3 audio/mix.py && python3 audio/check.py && cp timeline.json ../src/film/timeline.json && mkdir -p ../public && cp audio/soundtrack.wav ../public/film-soundtrack.wav",
+    "film:stills": "npm run fonts && mkdir -p out/film && node film-render.mjs stills 6.6,10.6,14.4,26.8,34.2,41.6,44.4,55.6,63.8,70.0,72.9,79.6,84.8,87.6 out/film",
+    "film:clip": "npm run fonts && node film-render.mjs clip",
+    "film:render": "npm run fonts && mkdir -p out/deliver && node film-render.mjs master out/film-master.mp4",
+    "film:encode": "bash encode.sh"
   },
   "dependencies": {
     "@remotion/bundler": "^4.0.549",

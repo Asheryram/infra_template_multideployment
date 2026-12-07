@@ -1,0 +1,296 @@
+{
+ "duration": 89.0,
+ "fps": 30,
+ "scenes": [
+  {
+   "name": "problem",
+   "start": 0.0,
+   "end": 12.0
+  },
+  {
+   "name": "reveal",
+   "start": 12.0,
+   "end": 18.5
+  },
+  {
+   "name": "pipeline",
+   "start": 18.5,
+   "end": 28.5
+  },
+  {
+   "name": "server",
+   "start": 28.5,
+   "end": 37.5
+  },
+  {
+   "name": "isolated",
+   "start": 37.5,
+   "end": 46.5
+  },
+  {
+   "name": "data",
+   "start": 46.5,
+   "end": 57.5
+  },
+  {
+   "name": "access",
+   "start": 57.5,
+   "end": 65.5
+  },
+  {
+   "name": "agents",
+   "start": 65.5,
+   "end": 74.5
+  },
+  {
+   "name": "ship",
+   "start": 74.5,
+   "end": 81.0
+  },
+  {
+   "name": "close",
+   "start": 81.0,
+   "end": 89.0
+  }
+ ],
+ "lines": [
+  {
+   "id": "l01",
+   "start": 1.0,
+   "end": 3.93,
+   "text": "Your coding agent just opened a pull request."
+  },
+  {
+   "id": "l02",
+   "start": 4.6,
+   "end": 7.59,
+   "text": "The code looks right. The checks are green."
+  },
+  {
+   "id": "l03",
+   "start": 8.4,
+   "end": 10.96,
+   "text": "But does the app actually work?"
+  },
+  {
+   "id": "l04",
+   "start": 13.6,
+   "end": 17.27,
+   "text": "Meet Shiplet. Every pull request becomes a running app."
+  },
+  {
+   "id": "l05",
+   "start": 19.2,
+   "end": 26.98,
+   "text": "Push a change and GitHub builds it. Shiplet sends it to your server, and the preview link appears on the pull request."
+  },
+  {
+   "id": "l06",
+   "start": 29.3,
+   "end": 36.62,
+   "text": "Your apps and databases run on your own server. The agent there only calls out, so you open no ports."
+  },
+  {
+   "id": "l07",
+   "start": 38.3,
+   "end": 45.63,
+   "text": "Each pull request gets its own app and its own database, apart from production. Close it, and it's cleaned up."
+  },
+  {
+   "id": "l08",
+   "start": 47.3,
+   "end": 56.8,
+   "text": "Previews start from data you choose, cleaned by your own rules. Secrets are encrypted in your browser, and only your server can read them."
+  },
+  {
+   "id": "l09",
+   "start": 58.2,
+   "end": 65.02,
+   "text": "Your team signs in to open previews. Share a link that expires, or give a coding agent its own token."
+  },
+  {
+   "id": "l10",
+   "start": 66.2,
+   "end": 73.34,
+   "text": "When something breaks, the agent reads why, pushes a fix, and the preview updates. You decide when it ships."
+  },
+  {
+   "id": "l11",
+   "start": 75.2,
+   "end": 80.2,
+   "text": "Merge, and production deploys from main. The preview cleans itself up."
+  },
+  {
+   "id": "l12",
+   "start": 83.0,
+   "end": 86.27,
+   "text": "Code. Preview. Review. Ship. Shiplet."
+  }
+ ],
+ "cues": [
+  [
+   2.0,
+   "type"
+  ],
+  [
+   3.2,
+   "type"
+  ],
+  [
+   5.4,
+   "check"
+  ],
+  [
+   5.9,
+   "check"
+  ],
+  [
+   6.4,
+   "check"
+  ],
+  [
+   9.6,
+   "doubt"
+  ],
+  [
+   12.0,
+   "whoosh"
+  ],
+  [
+   13.4,
+   "impact"
+  ],
+  [
+   18.5,
+   "whoosh"
+  ],
+  [
+   20.2,
+   "tick"
+  ],
+  [
+   21.6,
+   "tick"
+  ],
+  [
+   23.0,
+   "tick"
+  ],
+  [
+   24.4,
+   "tick"
+  ],
+  [
+   25.6,
+   "ready"
+  ],
+  [
+   28.5,
+   "whoosh"
+  ],
+  [
+   29.6,
+   "tick"
+  ],
+  [
+   31.2,
+   "pulse"
+  ],
+  [
+   32.8,
+   "pulse"
+  ],
+  [
+   37.5,
+   "whoosh"
+  ],
+  [
+   38.6,
+   "tick"
+  ],
+  [
+   39.4,
+   "tick"
+  ],
+  [
+   40.2,
+   "tick"
+  ],
+  [
+   43.8,
+   "close"
+  ],
+  [
+   46.5,
+   "whoosh"
+  ],
+  [
+   48.2,
+   "tick"
+  ],
+  [
+   52.6,
+   "lock"
+  ],
+  [
+   57.5,
+   "whoosh"
+  ],
+  [
+   58.8,
+   "tick"
+  ],
+  [
+   61.6,
+   "tick"
+  ],
+  [
+   63.4,
+   "tick"
+  ],
+  [
+   65.5,
+   "whoosh"
+  ],
+  [
+   66.6,
+   "error"
+  ],
+  [
+   69.8,
+   "tick"
+  ],
+  [
+   71.4,
+   "ready"
+  ],
+  [
+   72.8,
+   "approve"
+  ],
+  [
+   74.5,
+   "whoosh"
+  ],
+  [
+   75.6,
+   "merge"
+  ],
+  [
+   77.4,
+   "ready"
+  ],
+  [
+   79.2,
+   "close"
+  ],
+  [
+   81.0,
+   "whoosh"
+  ],
+  [
+   85.8,
+   "impact"
+  ]
+ ]
+}
