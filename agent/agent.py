@@ -15,7 +15,7 @@ each secret in the browser to that key, so only this server can read it; the con
 """
 import base64, io, json, os, re, shutil, subprocess, sys, tarfile, time, urllib.error, urllib.request
 
-VERSION = "0.4.5"
+VERSION = "0.4.6"
 CP = os.environ.get("INFRA_CONTROL_PLANE", "").rstrip("/")
 KEY_FILE = os.environ.get("INFRA_AGENT_KEY_FILE", "/etc/infra/agent.key")
 CLI = os.environ.get("INFRA_CLI", "/opt/infra/bin/infra")
@@ -388,8 +388,16 @@ def db_command(job, enc):
         src = p.get("from") or ""
         if not NAME.match(src) or env == "prod" or src == env:
             raise ValueError("bad seed: never into prod, and source and target must differ")
-        extra = ["--allow-prod"] if src == "prod" else []
-        return [(["db", "seed", app, env, "--from", src, *dbarg, *extra, "--yes"], "seed"), (["redeploy", app, env], "redeploy")], []
+        if src == "prod" or env.startswith("pr-"):
+            raise ValueError("production data only reaches other environments through the cleaned preview data, "
+                             "and previews are refilled with reset")
+        return [(["db", "seed", app, env, "--from", src, *dbarg, "--yes"], "seed"), (["redeploy", app, env], "redeploy")], []
+    if op == "reset":
+        # a preview's databases rebuilt from the preview data (create clones the cleaned template)
+        if not env.startswith("pr-"):
+            raise ValueError("only a preview can be reset to the preview data")
+        return [(["db", "wipe", app, env, *dbarg], "wipe"), (["db", "create", app, env, *dbarg], "create"),
+                (["redeploy", app, env], "redeploy")], []
     if op == "drop-template":
         return [(["db", "drop-template", app, *dbarg], "drop-template")], []
     if op == "template":

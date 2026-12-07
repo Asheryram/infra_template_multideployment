@@ -148,10 +148,11 @@ async function DatabasesTab({ org, p, envs, envNames, canEdit, isAdmin }: {
           return (<li key={e.env} className="row2 stack-row">
             <div className="row-main"><div className="row-title">{e.env} {i && <span className="kv">· checked {ago(i.at)}</span>}</div>
               <EnvDatabases org={org.slug} project={p.id} env={e.env} dbs={i ? i.result.databases : null}
-                sources={envNames.filter((n) => !n.startsWith("pr-"))} canChange={!!need && atLeast(org.role, need)} canCopyProd={isAdmin} /></div>
+                sources={envNames.filter((n) => !n.startsWith("pr-"))} canChange={!!need && atLeast(org.role, need)} /></div>
           </li>);
         })}</ul>)}
-      <p className="row-sub">Changes redeploy that environment. Production data is never wiped or overwritten from here.</p>
+      <p className="row-sub">Changes redeploy that environment. Production data is never wiped, overwritten or copied from here:
+        to give previews data shaped like production, use Preview data with clean-up SQL. A preview&apos;s Reset rebuilds it from that.</p>
     </Card>
     <Card title="Create databases automatically">
       <p className="row-sub">On deploy, a missing database is created from the preview data, or empty. Never for production.</p>

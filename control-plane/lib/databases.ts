@@ -5,7 +5,8 @@
 //   look (info)                         viewer
 //   create / wipe / copy into non-prod  maintainer (wipe and copy are never allowed INTO prod from here)
 //   create in prod                      admin
-//   copy FROM prod (real data)          admin
+//   copy FROM prod, or INTO a preview   never (real data goes through preview data, cleaned; previews use reset)
+//   reset a preview to preview data    maintainer
 //   preview data source and building it maintainer; from prod: admin, with clean-up SQL
 import { pool, q } from "./db";
 import { Denied, atLeast, type Org } from "./orgs";
@@ -16,16 +17,30 @@ export const DBID = /^[a-z0-9-]+:[A-Za-z_][A-Za-z0-9_]*$/;
 export const AUTO = ["preview", "develop", "staging"] as const;
 export const envClass = (env: string) => (env.startsWith("pr-") ? "preview" : env);
 
-type Op = "info" | "create" | "wipe" | "seed";
+type Op = "info" | "create" | "wipe" | "seed" | "reset";
 
+// Real data only ever reaches another environment through the preview data path, which demands clean-up SQL and a
+// check (saveDataSource). So the one-click copy never reads production, and never writes into a preview: a preview runs
+// pull-request code and can be opened with guest links and tokens. A preview is refilled with `reset` instead: its
+// databases are rebuilt from the (cleaned) preview data.
 export function roleFor(op: Op, env: string, from = ""): "viewer" | "maintainer" | "admin" | null {
   if (op === "info") return "viewer";
+  if (op === "reset") return env.startsWith("pr-") ? "maintainer" : null;
   if (op === "wipe" || op === "seed") {
     if (env === "prod") return null;                       // never from the dashboard
-    if (op === "seed" && from === "prod") return "admin";
+    if (op === "seed" && (from === "prod" || env.startsWith("pr-"))) return null;
     return "maintainer";
   }
   return env === "prod" ? "admin" : "maintainer";
+}
+
+/** Why roleFor refused, in words. */
+function refusal(op: Op, env: string, from: string) {
+  if (op === "wipe") return "production data can't be wiped from the dashboard";
+  if (op === "reset") return "only a preview can be reset to the preview data";
+  if (env === "prod") return "nothing is copied into production from the dashboard";
+  if (from === "prod") return "production data is only copied through Preview data, with clean-up SQL: it holds real people's data";
+  return "a preview gets its data from the preview data: use Reset";
 }
 
 async function queue(org: Org, p: Project, login: string, params: Record<string, unknown>, detail: string) {
@@ -45,11 +60,11 @@ async function queue(org: Org, p: Project, login: string, params: Record<string,
 /** One operation on one environment's database(s). Returns the job id. */
 export async function dbAction(org: Org, p: Project, login: string, op: Op, env: string, opts: { db?: string; from?: string } = {}) {
   const db = opts.db ?? "", from = opts.from ?? "";
-  if (!["info", "create", "wipe", "seed"].includes(op)) throw new Denied(403, "unknown operation");
+  if (!["info", "create", "wipe", "seed", "reset"].includes(op)) throw new Denied(403, "unknown operation");
   if (!ENV.test(env)) throw new Denied(403, "bad environment");
   if (db && !DBID.test(db)) throw new Denied(403, "bad database id");
   const need = roleFor(op, env, from);
-  if (!need) throw new Denied(403, op === "wipe" ? "production data can't be wiped from the dashboard" : "nothing is copied into production from the dashboard");
+  if (!need) throw new Denied(403, refusal(op, env, from));
   if (!atLeast(org.role, need)) throw new Denied(403, `this needs the ${need} role`);
   const live = (await liveEnvs(p.id)).map((e) => e.env);
   if (!live.includes(env)) throw new Denied(403, `${env} isn't running`);

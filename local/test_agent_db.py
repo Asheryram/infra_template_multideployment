@@ -102,9 +102,11 @@ class Commands(unittest.TestCase):
     def test_allowed(self):
         steps, _ = self.cmd(op="create", env="pr-3")
         self.assertEqual([s[0] for s in steps], [["db", "create", "shop", "pr-3"], ["redeploy", "shop", "pr-3"]])
-        steps, _ = self.cmd(op="seed", env="staging", **{"from": "prod"}, db="api:DATABASE_URL")
-        self.assertIn("--allow-prod", steps[0][0])
+        steps, _ = self.cmd(op="seed", env="staging", **{"from": "develop"}, db="api:DATABASE_URL")
+        self.assertNotIn("--allow-prod", steps[0][0])
         self.assertIn("api:DATABASE_URL", steps[0][0])
+        steps, _ = self.cmd(op="reset", env="pr-3")                         # preview rebuilt from the cleaned template
+        self.assertEqual([s[0] for s in steps], [["db", "wipe", "shop", "pr-3"], ["db", "create", "shop", "pr-3"], ["redeploy", "shop", "pr-3"]])
         steps, work = self.cmd(op="template", source="env", **{"from": "staging"}, scrub="UPDATE users SET email = 'x';")
         self.assertIn("--scrub", steps[0][0])
         self.assertTrue(os.path.isfile(steps[0][0][steps[0][0].index("--scrub") + 1]))
@@ -112,6 +114,9 @@ class Commands(unittest.TestCase):
     def test_refused(self):
         for p in [dict(op="wipe", env="prod"), dict(op="seed", env="prod", **{"from": "staging"}),
                   dict(op="seed", env="pr-1", **{"from": "pr-1"}), dict(op="create", env="../x"),
+                  dict(op="seed", env="staging", **{"from": "prod"}),           # raw production data: never
+                  dict(op="seed", env="pr-2", **{"from": "staging"}),            # into a preview: use reset
+                  dict(op="reset", env="staging"), dict(op="reset", env="prod"),
                   dict(op="create", env="pr-1", db="bad id"), dict(op="drop-tables", env="pr-1"),
                   dict(op="template", source="upload", upload_url="https://evil.example.com/x"),
                   dict(op="template", source="nowhere")]:

@@ -247,8 +247,8 @@ export async function databaseAction(_: Result, f: FormData): Promise<Result> {
   let jobId = "", slug = "";
   const r = await guarded(async () => {
     const { o, p } = await projectFor(u, f);
-    const op = field(f, "op") as "info" | "create" | "wipe" | "seed", env = field(f, "env");
-    if (op === "wipe" && field(f, "confirm") !== env) return { error: `type ${env} to confirm` };
+    const op = field(f, "op") as "info" | "create" | "wipe" | "seed" | "reset", env = field(f, "env");
+    if ((op === "wipe" || op === "reset") && field(f, "confirm") !== env) return { error: `type ${env} to confirm` };
     jobId = await dbAction(o, p, u.login, op, env, { db: field(f, "db"), from: field(f, "from") });
     slug = o.slug;
     return { ok: true };

@@ -395,26 +395,30 @@ const dbs = () => import("../lib/databases.ts");
 
 test("database operations follow the roles, and prod data is never wiped or overwritten from the dashboard", { skip }, async () => {
   const d = await dbs();
-  const m = await withEnvs("maintainer", ["prod", "staging", "pr-4"]);
-  const act = (op: "info" | "create" | "wipe" | "seed", env: string, from = "") => code(d.dbAction(m.org, m.p, "m", op, env, { from }));
+  const m = await withEnvs("maintainer", ["prod", "staging", "develop", "pr-4"]);
+  const act = (op: "info" | "create" | "wipe" | "seed" | "reset", env: string, from = "") => code(d.dbAction(m.org, m.p, "m", op, env, { from }));
   assert.equal(await act("info", "prod"), 200);
   assert.equal(await act("create", "pr-4"), 200);
   assert.equal(await act("wipe", "staging"), 200);
-  assert.equal(await act("seed", "pr-4", "staging"), 200);
+  assert.equal(await act("seed", "staging", "develop"), 200);
+  assert.equal(await act("reset", "pr-4"), 200);                        // a preview is refilled from the preview data
+  assert.equal(await act("seed", "pr-4", "staging"), 403);              // never copied into a preview
+  assert.equal(await act("reset", "staging"), 403);
   assert.equal(await act("create", "prod"), 403);                       // admin only
-  assert.equal(await act("seed", "staging", "prod"), 403);              // real data: admin only
+  assert.equal(await act("seed", "staging", "prod"), 403);              // raw production data: never
   assert.equal(await act("wipe", "prod"), 403);
   assert.equal(await act("seed", "prod", "staging"), 403);
-  assert.equal(await act("create", "develop"), 403);                    // not running
+  assert.equal(await act("create", "pr-9"), 403);                       // not running
   assert.equal(await act("seed", "pr-4", "pr-4"), 403);
-  const a = await withEnvs("admin", ["prod", "staging"]);
-  assert.equal(await code(d.dbAction(a.org, a.p, "a", "seed", "staging", { from: "prod" })), 200);
+  const a = await withEnvs("admin", ["prod", "staging", "pr-2"]);
+  assert.equal(await code(d.dbAction(a.org, a.p, "a", "seed", "staging", { from: "prod" })), 403);   // not even admins
+  assert.equal(await code(d.dbAction(a.org, a.p, "a", "seed", "pr-2", { from: "prod" })), 403);
   assert.equal(await code(d.dbAction(a.org, a.p, "a", "wipe", "prod")), 403);   // not even admins
   const v = await withEnvs("viewer", ["staging"]);
   assert.equal(await code(d.dbAction(v.org, v.p, "v", "info", "staging")), 200);
   assert.equal(await code(d.dbAction(v.org, v.p, "v", "create", "staging")), 403);
   const [j] = await db.q<{ params: Record<string, string> }>("SELECT params FROM jobs WHERE project_id = $1 AND params->>'op' = 'seed'", [m.p.id]);
-  assert.deepEqual(j.params, { op: "seed", env: "pr-4", from: "staging" });
+  assert.deepEqual(j.params, { op: "seed", env: "staging", from: "develop" });
 });
 
 test("preview data: sources are validated, live sources need clean-up or an explicit 'no real data'", { skip }, async () => {

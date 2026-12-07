@@ -14,15 +14,17 @@ const Hidden = ({ v }: { v: Record<string, string> }) => <>{Object.entries(v).ma
 type Db = { id: string; name: string; created: boolean; exists: boolean; wiped: boolean; size: string };
 
 /** Look at, create, wipe or refill one environment's databases. Each button starts a job and opens its live log. */
-export function EnvDatabases({ org, project, env, dbs, sources, canChange, canCopyProd }: {
-  org: string; project: string; env: string; dbs: Db[] | null; sources: string[]; canChange: boolean; canCopyProd: boolean;
+export function EnvDatabases({ org, project, env, dbs, sources, canChange }: {
+  org: string; project: string; env: string; dbs: Db[] | null; sources: string[]; canChange: boolean;
 }) {
   const [r, action, pending] = useActionState(databaseAction, null);
-  const [wipe, setWipe] = useState(false);
+  const [confirmOp, setConfirm] = useState<"" | "wipe" | "reset">("");
   const base = { org, project, env };
   const missing = dbs?.some((d) => !d.created) ?? false, created = dbs?.some((d) => d.created) ?? false;
-  // production last, so the default choice is never real data
-  const from = sources.filter((s) => s !== env && (s !== "prod" || canCopyProd)).sort((a, b) => Number(a === "prod") - Number(b === "prod"));
+  const preview = env.startsWith("pr-");
+  // the one-click copy: between non-production environments only, never into a preview (they're reset instead) and
+  // never from production (its data reaches other environments only through Preview data, cleaned)
+  const from = preview ? [] : sources.filter((s) => s !== env && s !== "prod" && !s.startsWith("pr-"));
   return (<div className="dbenv">
     {dbs === null ? <p className="muted">Not checked yet.</p> : dbs.length === 0
       ? <p className="muted">This app declares no databases in <code>.infradeploy/infra.yml</code>.</p>
@@ -39,13 +41,15 @@ export function EnvDatabases({ org, project, env, dbs, sources, canChange, canCo
           <Hidden v={{ ...base, op: "seed" }} />
           <select name="from" aria-label="Copy data from">{from.map((s) => <option key={s} value={s}>copy from {s}</option>)}</select>
           <button className="small" disabled={pending}>Copy</button></form>)}
-      {canChange && env !== "prod" && created && !wipe && <button className="small quiet danger" onClick={() => setWipe(true)}>Wipe…</button>}
+      {canChange && preview && created && !confirmOp && <button className="small quiet-btn" onClick={() => setConfirm("reset")}>Reset to preview data…</button>}
+      {canChange && env !== "prod" && created && !confirmOp && <button className="small quiet danger" onClick={() => setConfirm("wipe")}>Wipe…</button>}
     </div>
-    {wipe && (
-      <form action={action} className="row"><Hidden v={{ ...base, op: "wipe" }} />
-        <label>Type <b>{env}</b> to delete its data<input name="confirm" autoComplete="off" required /></label>
-        <button className="danger-solid small" disabled={pending}>Wipe data</button>
-        <button type="button" className="quiet" onClick={() => setWipe(false)}>Cancel</button></form>)}
+    {confirmOp && (
+      <form action={action} className="row"><Hidden v={{ ...base, op: confirmOp }} />
+        <label>{confirmOp === "reset" ? <>Type <b>{env}</b> to replace its data with a fresh copy of the preview data</>
+          : <>Type <b>{env}</b> to delete its data</>}<input name="confirm" autoComplete="off" required /></label>
+        <button className="danger-solid small" disabled={pending}>{confirmOp === "reset" ? "Reset data" : "Wipe data"}</button>
+        <button type="button" className="quiet" onClick={() => setConfirm("")}>Cancel</button></form>)}
     <Message r={r} />
   </div>);
 }
