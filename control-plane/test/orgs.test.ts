@@ -32,6 +32,7 @@ before(async () => {
   await c.query(sql("003_platform_admin.sql"));
   await c.query(sql("004_variables.sql"));
   await c.query(sql("005_databases.sql"));
+  await c.query(sql("006_preview_access.sql"));
   await c.end();
   db = await import("../lib/db.ts");
   orgs = await import("../lib/orgs.ts");
@@ -438,4 +439,31 @@ test("automatic database creation never includes prod", { skip }, async () => {
   const p = await vars.projectIn(m.org, m.p.id);
   assert.equal(p.auto_create, "preview,staging");
   await assert.rejects(db.q("UPDATE projects SET auto_create = 'prod' WHERE id = $1", [m.p.id]));   // the database refuses too
+});
+
+// ── preview access ──────────────────────────────────────────────────────────────────────────────────────────────────
+test("previews default to members; only admins change it, and the server is told", { skip }, async () => {
+  const d = await dbs();
+  const m = await withEnvs("maintainer", []);
+  assert.equal(m.p.preview_access, "members");
+  assert.equal(await code(d.setPreviewAccess(m.org, m.p, "m", "password")), 403);
+  const a = await withEnvs("admin", []);
+  assert.equal(await code(d.setPreviewAccess(a.org, a.p, "a", "everyone")), 403);
+  await d.setPreviewAccess(a.org, a.p, "a", "password");
+  const [j] = await db.q<{ params: Record<string, unknown> }>(
+    "SELECT params FROM jobs WHERE project_id = $1 AND params->>'op' = 'settings' ORDER BY created_at DESC LIMIT 1", [a.p.id]);
+  assert.deepEqual(j.params, { op: "settings", env: "settings", auto_create: ["preview"], preview_access: "password" });
+});
+
+test("passes are only issued for the hosts an environment really serves", { skip }, async () => {
+  process.env.AUTH_SECRET = "s".repeat(44);
+  const passes = await import("../lib/passes.ts");
+  const a = await withEnvs("admin", []);
+  await db.q(`INSERT INTO jobs (project_id, server_id, action, env, status, url, urls, finished_at)
+              VALUES ($1, $2, 'deploy', 'pr-9', 'succeeded', 'https://shop-pr-9.apps.example.com', 'app=https://shop-pr-9.apps.example.com api=https://api-shop-pr-9.apps.example.com', now())`,
+    [a.p.id, a.p.server_id]);
+  assert.deepEqual((await passes.envHosts(a.p.id, "pr-9")).sort(), ["api-shop-pr-9.apps.example.com", "shop-pr-9.apps.example.com"]);
+  await db.q("INSERT INTO jobs (project_id, server_id, action, env, status, finished_at) VALUES ($1, $2, 'destroy', 'pr-9', 'succeeded', now() + interval '1 second')",
+    [a.p.id, a.p.server_id]);
+  assert.deepEqual(await passes.envHosts(a.p.id, "pr-9"), []);              // removed preview: no more passes
 });

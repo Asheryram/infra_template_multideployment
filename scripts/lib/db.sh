@@ -163,6 +163,14 @@ declared_dbs() {
 # db_auto_wanted <comma-separated classes> <class>: does infra.yml ask for this class to be created on deploy?
 db_auto_wanted() { [[ $2 != prod && ,$1, == *,"$2",* ]]; }
 
+# app_preview_access <app>: "members" when the dashboard chose sign-in through the control plane for this app's previews
+# ($STATE_DIR/access/<app>.env, PREVIEW_ACCESS=members), else empty (the server's own PREVIEW_AUTH_MODE applies).
+app_preview_access() {
+  local f="${STATE_DIR:-/var/lib/infra}/access/$1.env" v=""
+  [[ -f $f ]] && v=$(sed -n 's/^PREVIEW_ACCESS=//p' "$f" | tail -n1 | tr -d "\"' ")
+  [[ $v == members ]] && echo members || true
+}
+
 # app_auto_classes <app>: classes the operator (or the dashboard) wants databases created for on deploy, on top of
 # infra.yml's auto_create: $STATE_DIR/db-settings/<app>.env, AUTO_CREATE=preview,develop. Never prod.
 app_auto_classes() {

@@ -173,10 +173,24 @@ export async function rebuildPreviewData(org: Org, p: Project, login: string, db
   return id;
 }
 
-/** Which environment classes get their databases created on deploy (previews by default). Never prod. */
-export async function setAutoCreate(org: Org, p: Project, login: string, classes: string[]) {
+/** Which environment classes get their databases created on deploy (previews by default; never prod), and who may open
+ *  previews. Both live on the server as small per-app files the CLI reads at deploy time. */
+export async function setAutoCreate(org: Org, p: Project & { preview_access?: string }, login: string, classes: string[]) {
   if (!atLeast(org.role, "maintainer")) throw new Denied(403, "this needs the maintainer role");
   const list = AUTO.filter((c) => classes.includes(c));
   await q("UPDATE projects SET auto_create = $2 WHERE id = $1", [p.id, list.join(",")]);
-  return queue(org, p, login, { op: "settings", env: "settings", auto_create: list }, `auto-create ${list.join(",") || "none"}`);
+  return pushSettings(org, p, login, `auto-create ${list.join(",") || "none"}`);
+}
+
+export async function setPreviewAccess(org: Org, p: Project, login: string, access: string) {
+  if (!atLeast(org.role, "admin")) throw new Denied(403, "changing who can open previews needs the admin role");
+  if (access !== "members" && access !== "password") throw new Denied(403, "unknown setting");
+  await q("UPDATE projects SET preview_access = $2 WHERE id = $1", [p.id, access]);
+  return pushSettings(org, p, login, `preview access ${access}`);
+}
+
+async function pushSettings(org: Org, p: Project, login: string, detail: string) {
+  const [s] = await q<{ auto_create: string; preview_access: string }>("SELECT auto_create, preview_access FROM projects WHERE id = $1", [p.id]);
+  return queue(org, p, login, { op: "settings", env: "settings", auto_create: s.auto_create.split(",").filter(Boolean),
+    preview_access: s.preview_access }, detail);
 }

@@ -5,7 +5,7 @@ import { currentUser } from "@/auth";
 import { audit, q } from "@/lib/db";
 import { CAN, Denied, addMemberByLogin, atLeast, createInvite, orgFor, removeMember, setRole, type Role } from "@/lib/orgs";
 import { deleteVar, liveEnvs, projectIn, setPlain, setSecret } from "@/lib/vars";
-import { dbAction, rebuildPreviewData, setAutoCreate, setPreviewData, type PreviewSource } from "@/lib/databases";
+import { dbAction, rebuildPreviewData, setAutoCreate, setPreviewAccess, setPreviewData, type PreviewSource } from "@/lib/databases";
 import { NAME, REPO } from "@/lib/rules";
 import { newToken, sha256 } from "@/lib/secrets";
 
@@ -262,5 +262,15 @@ export async function saveAutoCreate(_: Result, f: FormData): Promise<Result> {
     await setAutoCreate(o, p, u.login, f.getAll("auto").map(String));
     revalidatePath(`/o/${o.slug}/projects/${p.id}`);
     return { ok: true, message: "Saved. The server applies it from the next deploy." };
+  });
+}
+
+export async function savePreviewAccess(_: Result, f: FormData): Promise<Result> {
+  const u = await me();
+  return guarded(async () => {
+    const { o, p } = await projectFor(u, f);
+    await setPreviewAccess(o, p, u.login, field(f, "access"));
+    revalidatePath(`/o/${o.slug}/projects/${p.id}`);
+    return { ok: true, message: "Saved. New previews use it; redeploy running ones to switch them now." };
   });
 }

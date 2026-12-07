@@ -108,3 +108,23 @@ other apps' data or run programs.
 
 **Create databases automatically** (default: previews): a missing database is created on deploy for these classes, from
 the preview data or empty. Never prod. The app's `infra.yml` must declare its databases (`databases:` under a service).
+
+## Who can open previews (sign-in instead of a shared password)
+
+Project page → **Who can open previews** (admins): **Members** (the default) or **Shared password**.
+
+With **Members**, a preview opens only for people signed in with GitHub who belong to the project's organization, at
+any role. Onboarding someone is just adding their GitHub username to the organization; removing them locks them out
+within an hour.
+
+1. Traefik asks the server's **preview gate** (`infra-preview-gate`, started by the agent from its own image: read-only,
+   no Docker socket, unprivileged, 64 MB) before serving a preview (`preview-gate@file` forwardAuth).
+2. Without a pass, the gate sends the browser to `/preview-auth` here. Signed-in members get a **pass**: an ES256 JWT
+   for exactly this server, host, app and environment, valid for an hour. It is only issued for hosts the environment
+   really serves, per its last deploy.
+3. Back on the preview host, `/_infra/auth` checks the pass with the public key from `/api/v1/preview-auth/jwks` and
+   keeps it in a host-only `__Host-` cookie (Secure, HttpOnly, SameSite=Lax). The app receives `X-Forwarded-User`.
+
+The signing key is derived from `AUTH_SECRET` (HKDF), so there is no extra secret; rotating `AUTH_SECRET` rotates it.
+If the gate is down, previews answer with an error: they fail closed. Every preview sign-in is in the organization's
+Activity log (`preview:open`). Running previews switch at their next deploy or **Redeploy**.

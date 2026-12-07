@@ -15,7 +15,7 @@ each secret in the browser to that key, so only this server can read it; the con
 """
 import base64, io, json, os, re, shutil, subprocess, sys, tarfile, time, urllib.error, urllib.request
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 CP = os.environ.get("INFRA_CONTROL_PLANE", "").rstrip("/")
 KEY_FILE = os.environ.get("INFRA_AGENT_KEY_FILE", "/etc/infra/agent.key")
 CLI = os.environ.get("INFRA_CLI", "/opt/infra/bin/infra")
@@ -408,6 +408,14 @@ def db_command(job, enc):
         with open(tmp, "w") as fh:
             fh.write(f"# Managed by the control plane.\nAUTO_CREATE={','.join(classes)}\n")
         os.replace(tmp, os.path.join(d, f"{app}.env"))
+        access = p.get("preview_access")
+        if access in ("members", "password"):
+            d = os.path.join(STATE_DIR, "access")
+            os.makedirs(d, exist_ok=True)
+            tmp = os.path.join(d, f"{app}.env.tmp")
+            with open(tmp, "w") as fh:
+                fh.write(f"# Managed by the control plane: who may open previews.\nPREVIEW_ACCESS={access}\n")
+            os.replace(tmp, os.path.join(d, f"{app}.env"))
         return [], []
     raise ValueError("unknown database operation")
 
@@ -447,6 +455,202 @@ def run_db(job, enc):
     if result is not None:
         r["result"] = result
     return r
+
+
+# ── preview gate ──────────────────────────────────────────────────────────────────────────────────────────────────
+# A small HTTP service Traefik asks before serving a preview (forwardAuth, platform/traefik/dynamic/preview-gate.yml.tmpl).
+# It runs in its own container (infra-preview-gate) without the Docker socket, read-only, as an unprivileged user. A request
+# passes only with a pass the control plane signed (ES256, public key from its JWKS) for this server, this exact host and
+# this app/env, not expired. Without one, the browser goes to the control plane to sign in; a pass comes back to
+# /_infra/auth on the preview host and is kept in a host-only, HttpOnly, Secure cookie.
+SERVER_FILE = os.environ.get("INFRA_AGENT_SERVER_FILE", "/etc/infra/agent-server.json")
+GATE_NAME = "infra-preview-gate"
+COOKIE = "__Host-infra-pass"
+
+
+def remember_server(server_id, name):
+    tmp = SERVER_FILE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump({"server": server_id, "name": name, "control_plane": CP}, f)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, SERVER_FILE)
+
+
+def b64u(s):
+    return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+
+
+def verify_pass(token, keys, now=None):
+    """→ claims of a valid ES256 JWT signed by one of keys ({kid: public key}), else raises ValueError."""
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
+    try:
+        h, p, sig = token.split(".")
+        header, claims, raw = json.loads(b64u(h)), json.loads(b64u(p)), b64u(sig)
+    except Exception:
+        raise ValueError("malformed pass")
+    if header.get("alg") != "ES256" or header.get("kid") not in keys or len(raw) != 64:
+        raise ValueError("unknown key or algorithm")
+    try:
+        keys[header["kid"]].verify(encode_dss_signature(int.from_bytes(raw[:32], "big"), int.from_bytes(raw[32:], "big")),
+                                   f"{h}.{p}".encode(), ec.ECDSA(hashes.SHA256()))
+    except InvalidSignature:
+        raise ValueError("bad signature")
+    now = now or time.time()
+    if not (isinstance(claims.get("exp"), (int, float)) and claims["exp"] > now and claims.get("iat", now) <= now + 60):
+        raise ValueError("expired")
+    return claims
+
+
+def jwk_to_key(k):
+    from cryptography.hazmat.primitives.asymmetric import ec
+    if k.get("kty") != "EC" or k.get("crv") != "P-256":
+        raise ValueError("not a P-256 key")
+    return ec.EllipticCurvePublicNumbers(int.from_bytes(b64u(k["x"]), "big"), int.from_bytes(b64u(k["y"]), "big"), ec.SECP256R1()).public_key()
+
+
+class Gate:
+    def __init__(self, server_id, control_plane, deploy_root=DEPLOY_ROOT):
+        self.server, self.cp, self.root = server_id, control_plane.rstrip("/"), deploy_root
+        self.keys, self.keys_at, self.hosts, self.hosts_at = {}, 0.0, {}, 0.0
+
+    def load_keys(self, force=False):
+        if not force and self.keys and time.time() - self.keys_at < 600:
+            return
+        try:
+            with urllib.request.urlopen(self.cp + "/api/v1/preview-auth/jwks", timeout=10) as r:
+                ks = {k["kid"]: jwk_to_key(k) for k in json.loads(r.read())["keys"] if k.get("kid")}
+            if ks:
+                self.keys, self.keys_at = ks, time.time()
+        except Exception as e:
+            log(f"gate: couldn't fetch the control plane's keys ({e.__class__.__name__}); keeping {len(self.keys)} cached")
+
+    def host_map(self):
+        """host → (app, env), from each environment's meta.env (URL and URLS), refreshed every 15 s."""
+        if time.time() - self.hosts_at < 15:
+            return self.hosts
+        m = {}
+        try:
+            apps = os.listdir(self.root)
+        except OSError:
+            apps = []
+        for app in apps:
+            for env in (os.listdir(os.path.join(self.root, app)) if os.path.isdir(os.path.join(self.root, app)) else []):
+                try:
+                    with open(os.path.join(self.root, app, env, "meta.env")) as f:
+                        text = f.read()
+                except OSError:
+                    continue
+                for u in re.findall(r"https?://([A-Za-z0-9.-]+(?::[0-9]+)?)", text):
+                    m[u.lower()] = (app, env)
+        self.hosts, self.hosts_at = m, time.time()
+        return m
+
+    def decide(self, headers, cookies):
+        """→ (status, response headers). 200 lets the request through; anything else is sent to the browser as is."""
+        from urllib.parse import parse_qs, urlencode, urlsplit
+        host = (headers.get("X-Forwarded-Host") or "").lower()
+        uri = headers.get("X-Forwarded-Uri") or "/"
+        if (headers.get("X-Forwarded-Proto") or "https") != "https":
+            return 403, {}
+        target = self.host_map().get(host)
+        if not target:
+            return 403, {}
+        app, env = target
+
+        def valid(token):
+            for attempt in (False, True):            # one forced key refresh, in case the control plane rotated
+                self.load_keys(force=attempt)
+                try:
+                    c = verify_pass(token, self.keys)
+                except ValueError as e:
+                    if attempt or str(e) != "unknown key or algorithm":
+                        return None
+                    continue
+                ok = c.get("aud") == f"server:{self.server}" and c.get("host") == host and c.get("app") == app and c.get("env") == env
+                return c if ok else None
+            return None
+
+        parts = urlsplit(uri)
+        if parts.path == "/_infra/auth":
+            q = parse_qs(parts.query)
+            token, rd = (q.get("pass") or [""])[0], (q.get("rd") or ["/"])[0]
+            if not rd.startswith("/") or rd.startswith("//") or "\\" in rd:
+                rd = "/"
+            c = valid(token)
+            if not c:
+                return 403, {}
+            age = max(60, int(c["exp"] - time.time()))
+            return 302, {"Location": rd, "Cache-Control": "no-store",
+                         "Set-Cookie": f"{COOKIE}={token}; Path=/; Max-Age={age}; Secure; HttpOnly; SameSite=Lax"}
+        c = valid(cookies.get(COOKIE, "")) if cookies.get(COOKIE) else None
+        if c:
+            return 200, {"X-Forwarded-User": str(c.get("sub", ""))[:64]}
+        back = urlencode({"server": self.server, "app": app, "env": env, "host": host, "rd": uri if uri.startswith("/") else "/"})
+        return 302, {"Location": f"{self.cp}/preview-auth?{back}", "Cache-Control": "no-store"}
+
+
+def run_gate():
+    from http.cookies import SimpleCookie
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    with open(SERVER_FILE) as f:
+        me = json.load(f)
+    gate = Gate(me["server"], me["control_plane"])
+    gate.load_keys(force=True)
+
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/health":
+                self.send_response(200); self.end_headers(); self.wfile.write(b"ok"); return
+            if not self.path.startswith("/check"):
+                self.send_response(404); self.end_headers(); return
+            jar = SimpleCookie()
+            try:
+                jar.load(self.headers.get("Cookie") or "")
+            except Exception:
+                pass
+            status, hdrs = gate.decide(self.headers, {k: v.value for k, v in jar.items()})
+            body = b"" if status in (200, 302) else b"No access to this preview.\n"
+            self.send_response(status)
+            for k, v in hdrs.items():
+                self.send_header(k, v)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        do_HEAD = do_GET
+        do_POST = do_GET
+
+        def log_message(self, *a):
+            pass
+
+    log(f"preview gate for server {me.get('name') or me['server']} listening on :8080")
+    ThreadingHTTPServer(("0.0.0.0", 8080), H).serve_forever()
+
+
+def ensure_gate():
+    """(Re)start the gate container from this agent's own image, and make sure Traefik knows the middleware."""
+    if not os.path.isfile(SERVER_FILE):
+        return
+    try:
+        image = subprocess.run(["docker", "inspect", "-f", "{{.Config.Image}}", os.uname().nodename], capture_output=True,
+                               text=True, timeout=30).stdout.strip() or os.environ.get("INFRA_AGENT_IMAGE", "ghcr.io/asheryram/infra-agent:1")
+        gid = os.stat(DEPLOY_ROOT).st_gid
+        subprocess.run(["docker", "rm", "-f", GATE_NAME], capture_output=True, timeout=60)
+        r = subprocess.run(["docker", "run", "-d", "--name", GATE_NAME, "--restart", "unless-stopped", "--label", "infra.managed=true",
+                            "--network", "infra_proxy", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
+                            "--user", f"65534:{gid}", "--memory", "64m",
+                            "-v", f"{DEPLOY_ROOT}:{DEPLOY_ROOT}:ro", "-v", f"{SERVER_FILE}:{SERVER_FILE}:ro",
+                            "--entrypoint", "python3", image, "/opt/infra/agent/agent.py", "gate"],
+                           capture_output=True, text=True, timeout=120)
+        log("preview gate started" if r.returncode == 0 else f"preview gate failed to start: {r.stderr.strip()[-300:]}")
+        dyn = os.path.join(STATE_DIR, "traefik", "dynamic")
+        src = os.path.join(os.environ.get("INFRA_ROOT", "/opt/infra"), "platform", "traefik", "dynamic", "preview-gate.yml.tmpl")
+        if os.path.isdir(dyn) and os.path.isfile(src):
+            shutil.copyfile(src, os.path.join(dyn, "preview-gate.yml"))
+    except Exception as e:
+        log(f"preview gate not started ({e.__class__.__name__}: {e})")
 
 
 def command_for(job):
@@ -493,6 +697,8 @@ def setup_encryption(key):
         priv = enc_key()
         _, r = call("POST", "/api/v1/agent/key", {"pem": public_pem(priv)}, key)
         log(f"encryption key {r['key_id']} published")
+        if r.get("server"):
+            remember_server(r["server"], r.get("name", ""))
         return priv, r["key_id"]
     except ImportError:
         log("python3-cryptography is missing from this image: secrets can't be delivered (rebuild the agent image)")
@@ -547,10 +753,13 @@ def run(job, key, enc=None):
 
 
 def main():
+    if sys.argv[1:] == ["gate"]:
+        return run_gate()
     if not CP.startswith("https://") and not os.environ.get("INFRA_ALLOW_HTTP"):
         sys.exit("INFRA_CONTROL_PLANE must be an https:// URL")
     key = agent_key()
     enc = setup_encryption(key)
+    ensure_gate()
     log(f"agent {VERSION} polling {CP}")
     backoff = 1
     while True:

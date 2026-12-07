@@ -4,7 +4,7 @@ import { currentUser } from "@/auth";
 import { q } from "@/lib/db";
 import { CAN, Denied, atLeast, orgFor } from "@/lib/orgs";
 import { listVars, liveEnvs, projectIn, roleForScope } from "@/lib/vars";
-import { DeleteVariable, Destroy, Redeploy, VariableForm } from "./forms";
+import { DeleteVariable, Destroy, PreviewAccess, Redeploy, VariableForm } from "./forms";
 import { AutoCreate, EnvDatabases, PreviewDataForm, Rebuild } from "./db-forms";
 import { lastInfo, previewData, roleFor } from "@/lib/databases";
 
@@ -55,6 +55,12 @@ export default async function ProjectPage({ params }: { params: Promise<{ slug: 
                 </td>
               </tr>))}
           </tbody></table>)}
+      </section>
+
+      <h3>Who can open previews</h3>
+      <section>
+        {isAdmin ? <PreviewAccess org={org.slug} project={p.id} current={p.preview_access} orgName={org.name} />
+          : <p>{p.preview_access === "members" ? `Members of ${org.name}, signed in with GitHub.` : "The server's shared preview password."}</p>}
       </section>
 
       <h2>Databases</h2>

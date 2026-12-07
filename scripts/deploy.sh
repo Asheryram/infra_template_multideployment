@@ -158,6 +158,8 @@ declare -A SVC_HOST SVC_IMAGE SVC_PORT SVC_MEM SVC_CPUS SVC_MW SVC_SSO SVC_PUBLI
 stack_mem_kib=0
 stack_cpus=0
 
+# who may open this app's previews, as chosen in the dashboard (empty: the server's PREVIEW_AUTH_MODE)
+PREVIEW_ACCESS=$(app_preview_access "$APP")
 for svc in "${SERVICES[@]}"; do
   S=${svc^^}; S=${S//-/_}
 
@@ -219,7 +221,9 @@ for svc in "${SERVICES[@]}"; do
   svc_auth_var="ENV_${CLASS_VAR}_${S}_AUTH"
   if [[ -n ${!svc_auth_var:-} ]]; then auth=${!svc_auth_var}; fi
   if [[ $PREVIEW_AUTH_ENABLED == true && $auth == true ]]; then
-    if [[ ${PREVIEW_AUTH_MODE:-basic} == keycloak ]]; then
+    if [[ $PREVIEW_ACCESS == members ]]; then
+      mw+=",preview-gate@file"                                 # org members, signed in through the control plane
+    elif [[ ${PREVIEW_AUTH_MODE:-basic} == keycloak ]]; then
       mw+=",${STACK}-${svc}-sso@docker"; SVC_SSO[$svc]=1      # Keycloak login + role check (console /auth/preview)
     else
       mw+=",preview-auth@file"                                 # shared basic-auth password

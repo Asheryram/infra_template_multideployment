@@ -1,0 +1,12 @@
+# Preview access through the hosted control plane (projects whose "Who can open previews" is "Members").
+# The gate (agent/agent.py `gate`, container infra-preview-gate on infra_proxy, started by the agent) lets a request
+# through only with a pass the control plane signed for this exact host; otherwise it sends the browser to sign in.
+# If the gate isn't running, Traefik answers with an error: previews fail closed, never open.
+http:
+  middlewares:
+    preview-gate:
+      forwardAuth:
+        address: http://infra-preview-gate:8080/check
+        trustForwardHeader: false
+        authResponseHeaders:
+          - X-Forwarded-User

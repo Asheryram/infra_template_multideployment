@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Preview gate (agent/agent.py Gate), without a server: passes are signed by the control plane's real code
+(control-plane/lib/passes.ts, in Node) and checked by the gate's Python.
+
+  * a valid pass on /_infra/auth sets a host-only cookie and returns to the page; the cookie then lets requests through;
+  * no pass → sent to the control plane to sign in, with this server/app/env/host;
+  * a pass for another host, server, app or environment, an expired, tampered or unsigned pass, an unknown host or plain
+    http are all refused; open redirects through rd are neutralised.
+
+Needs node + control-plane/node_modules and python3-cryptography. Run: python3 local/test_preview_gate.py
+"""
+import base64, json, os, subprocess, sys, tempfile, time, unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CP = os.path.join(ROOT, "control-plane")
+sys.path.insert(0, os.path.join(ROOT, "agent"))
+import agent  # noqa: E402
+
+SERVER = "5e1f0c2a-0000-4000-8000-000000000001"
+HOST = "shop-pr-7.apps.example.com"
+
+
+def node(js, *args):
+    code = "const secret = 'k'.repeat(44); process.env.AUTH_SECRET = secret; process.env.PUBLIC_URL = 'https://cp.example';" \
+           "const m = await import('./lib/passes.ts'); const a = JSON.parse(process.argv[1]);" + js
+    return subprocess.check_output(["npx", "--no-install", "tsx", "--input-type=module", "-e", code, json.dumps(list(args))],
+                                   cwd=CP, text=True).strip()
+
+
+def sign(host=HOST, server=SERVER, app="shop", env="pr-7"):
+    return node("process.stdout.write(await m.issuePass({serverId: a[0], host: a[1], app: a[2], env: a[3], login: 'kofi'}))",
+                server, host, app, env)
+
+
+class GateTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.root = tempfile.mkdtemp(prefix="gate-")
+        for app, env, url in (("shop", "pr-7", f"https://{HOST}"), ("shop", "prod", "https://shop.apps.example.com"),
+                              ("blog", "pr-1", "https://blog-pr-1.apps.example.com")):
+            os.makedirs(os.path.join(cls.root, app, env))
+            with open(os.path.join(cls.root, app, env, "meta.env"), "w") as f:
+                f.write(f"URL='{url}'\nURLS='app={url}'\n")
+        jwks = json.loads(node("process.stdout.write(JSON.stringify(await m.jwks()))"))
+        cls.gate = agent.Gate(SERVER, "https://cp.example", deploy_root=cls.root)
+        cls.gate.keys = {k["kid"]: agent.jwk_to_key(k) for k in jwks["keys"]}
+        cls.gate.keys_at = time.time()
+        cls.gate.load_keys = lambda force=False: None          # no network in tests
+        cls.good = sign()
+
+    def ask(self, uri="/", cookie=None, host=HOST, proto="https"):
+        h = {"X-Forwarded-Host": host, "X-Forwarded-Uri": uri, "X-Forwarded-Proto": proto}
+        return self.gate.decide(h, {agent.COOKIE: cookie} if cookie else {})
+
+    def test_sign_in_round_trip(self):
+        st, h = self.ask("/cart?x=1")
+        self.assertEqual(st, 302)
+        self.assertTrue(h["Location"].startswith("https://cp.example/preview-auth?"))
+        self.assertIn(f"server={SERVER}", h["Location"]); self.assertIn("env=pr-7", h["Location"]); self.assertIn("rd=%2Fcart%3Fx%3D1", h["Location"])
+        st, h = self.ask(f"/_infra/auth?pass={self.good}&rd=%2Fcart%3Fx%3D1")
+        self.assertEqual((st, h["Location"]), (302, "/cart?x=1"))
+        c = h["Set-Cookie"]
+        for part in (f"{agent.COOKIE}={self.good}", "Secure", "HttpOnly", "SameSite=Lax", "Path=/"):
+            self.assertIn(part, c)
+        self.assertNotIn("Domain=", c)                          # host-only: never shared with other previews
+        st, h = self.ask("/cart", cookie=self.good)
+        self.assertEqual((st, h["X-Forwarded-User"]), (200, "kofi"))
+
+    def test_passes_only_work_where_they_were_issued(self):
+        for bad in (sign(host="blog-pr-1.apps.example.com"), sign(server="5e1f0c2a-0000-4000-8000-000000000002"),
+                    sign(app="blog"), sign(env="prod")):
+            self.assertEqual(self.ask("/", cookie=bad)[0], 302)            # treated as no pass: sign in again
+            self.assertEqual(self.ask(f"/_infra/auth?pass={bad}")[0], 403)
+
+    def test_forged_and_expired_passes(self):
+        h, p, s = self.good.split(".")
+        claims = json.loads(base64.urlsafe_b64decode(p + "=="))
+        claims["sub"] = "mallory"
+        forged = h + "." + base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=") + "." + s
+        none_alg = base64.urlsafe_b64encode(b'{"alg":"none","kid":"x"}').decode().rstrip("=") + "." + p + "."
+        for bad in (forged, none_alg, self.good[:-4] + "AAAA", "garbage"):
+            self.assertEqual(self.ask("/", cookie=bad)[0], 302)
+            self.assertEqual(self.ask(f"/_infra/auth?pass={bad}")[0], 403)
+        with self.assertRaises(ValueError):
+            agent.verify_pass(self.good, self.gate.keys, now=time.time() + 2 * 3600)
+
+    def test_unknown_hosts_plain_http_and_open_redirects(self):
+        self.assertEqual(self.ask("/", host="evil.example.com")[0], 403)
+        self.assertEqual(self.ask("/", cookie=self.good, proto="http")[0], 403)
+        for rd in ("//evil.example.com/x", "https://evil.example.com", "/\\\\evil.example.com"):
+            st, h = self.ask(f"/_infra/auth?pass={self.good}&rd={rd}")
+            self.assertEqual((st, h["Location"]), (302, "/"), rd)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

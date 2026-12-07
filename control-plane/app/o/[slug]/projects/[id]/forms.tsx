@@ -1,7 +1,7 @@
 "use client";
 import { startTransition, useActionState, useRef, useState } from "react";
 import { seal } from "@/lib/client/seal";
-import { destroyPreview, redeployEnv, removeVariable, saveVariable, type Result } from "../../actions";
+import { destroyPreview, redeployEnv, removeVariable, savePreviewAccess, saveVariable, type Result } from "../../actions";
 
 function Message({ r }: { r: Result }) {
   if (r?.error) return <p className="error" role="alert">{r.error}</p>;
@@ -110,6 +110,22 @@ export function Destroy({ org, project, env }: { org: string; project: string; e
     <form action={action} className="inline" onSubmit={(e) => { if (!confirm(`Remove preview ${env}, its containers and database?`)) e.preventDefault(); }}>
       <input type="hidden" name="org" value={org} /><input type="hidden" name="project" value={project} /><input type="hidden" name="env" value={env} />
       <button className="quiet danger" disabled={pending}>Remove</button></form>
+    <Message r={r} />
+  </>);
+}
+
+export function PreviewAccess({ org, project, current, orgName }: { org: string; project: string; current: string; orgName: string }) {
+  const [r, action, pending] = useActionState(savePreviewAccess, null);
+  return (<>
+    <form className="stack" action={action}>
+      <input type="hidden" name="org" value={org} /><input type="hidden" name="project" value={project} />
+      <label className={`choice${current === "members" ? " on" : ""}`}><input type="radio" name="access" value="members" defaultChecked={current === "members"} />
+        <span><b>Members of {orgName}</b><br /><span className="hint">People sign in with GitHub. Anyone you add to the organization can open previews;
+          remove them and they lose access within an hour.</span></span></label>
+      <label className={`choice${current === "password" ? " on" : ""}`}><input type="radio" name="access" value="password" defaultChecked={current === "password"} />
+        <span><b>Shared password</b><br /><span className="hint">The server&apos;s single preview password, for people outside the organization.</span></span></label>
+      <button className="small" disabled={pending}>Save</button>
+    </form>
     <Message r={r} />
   </>);
 }
