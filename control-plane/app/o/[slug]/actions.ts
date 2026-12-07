@@ -5,11 +5,13 @@ import { currentUser } from "@/auth";
 import { audit, q } from "@/lib/db";
 import { CAN, Denied, addMemberByLogin, atLeast, createInvite, orgFor, removeMember, setRole, type Role } from "@/lib/orgs";
 import { deleteVar, liveEnvs, projectIn, setPlain, setSecret } from "@/lib/vars";
+import { createAgentToken, createGroup, createGuestLink, deleteGroup, revokeAgentToken, revokeGuestLink, setGroupMember,
+  setPreviewMembers } from "@/lib/access";
 import { dbAction, rebuildPreviewData, setAutoCreate, setPreviewAccess, setPreviewData, type PreviewSource } from "@/lib/databases";
 import { NAME, REPO } from "@/lib/rules";
 import { newToken, sha256 } from "@/lib/secrets";
 
-export type Result = { ok?: boolean; error?: string; command?: string; projectId?: string; link?: string; message?: string } | null;
+export type Result = { ok?: boolean; error?: string; command?: string; projectId?: string; link?: string; message?: string; token?: string } | null;
 
 async function me() {
   const u = await currentUser();
@@ -269,8 +271,59 @@ export async function savePreviewAccess(_: Result, f: FormData): Promise<Result>
   const u = await me();
   return guarded(async () => {
     const { o, p } = await projectFor(u, f);
-    await setPreviewAccess(o, p, u.login, field(f, "access"));
+    const mode = field(f, "access");                     // all | groups | password
+    if (mode === "password") await setPreviewAccess(o, p, u.login, "password");
+    else {
+      await setPreviewMembers(o, p, u.login, mode, f.getAll("group").map(String));
+      if (p.preview_access !== "members") await setPreviewAccess(o, p, u.login, "members");
+    }
     revalidatePath(`/o/${o.slug}/projects/${p.id}`);
-    return { ok: true, message: "Saved. New previews use it; redeploy running ones to switch them now." };
+    return { ok: true, message: "Saved. People get or lose access at their next sign-in (within an hour)." };
+  });
+}
+
+// ── groups, guest links, agent tokens ───────────────────────────────────────────────────────────────────────────────
+
+export async function groupAction(_: Result, f: FormData): Promise<Result> {
+  const u = await me();
+  return guarded(async () => {
+    const o = await orgFor(u.id, field(f, "org"));
+    const op = field(f, "op");
+    if (op === "create") await createGroup(o, u.login, field(f, "name"));
+    else if (op === "delete") await deleteGroup(o, u.login, field(f, "group"));
+    else if (op === "add" || op === "remove") await setGroupMember(o, u.login, field(f, "group"), field(f, "user"), op === "add");
+    else return { error: "unknown action" };
+    revalidatePath(`/o/${o.slug}/groups`);
+    return { ok: true };
+  });
+}
+
+export async function guestAction(_: Result, f: FormData): Promise<Result> {
+  const u = await me();
+  return guarded(async () => {
+    const { o, p } = await projectFor(u, f);
+    if (field(f, "op") === "revoke") {
+      await revokeGuestLink(o, p, u.login, field(f, "id"));
+      revalidatePath(`/o/${o.slug}/projects/${p.id}`);
+      return { ok: true, message: "Withdrawn. Anyone using it loses access within an hour." };
+    }
+    const link = await createGuestLink(o, p, u.id, u.login, field(f, "label"), field(f, "env"), Number(field(f, "hours")));
+    revalidatePath(`/o/${o.slug}/projects/${p.id}`);
+    return { ok: true, link };
+  });
+}
+
+export async function tokenAction(_: Result, f: FormData): Promise<Result> {
+  const u = await me();
+  return guarded(async () => {
+    const { o, p } = await projectFor(u, f);
+    if (field(f, "op") === "revoke") {
+      await revokeAgentToken(o, p, u.login, field(f, "jti"));
+      revalidatePath(`/o/${o.slug}/projects/${p.id}`);
+      return { ok: true, message: "Revoked. The server refuses it within a minute." };
+    }
+    const token = await createAgentToken(o, p, u.id, u.login, field(f, "name"), field(f, "env"), Number(field(f, "days")));
+    revalidatePath(`/o/${o.slug}/projects/${p.id}`);
+    return { ok: true, token };
   });
 }

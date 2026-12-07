@@ -15,7 +15,7 @@ each secret in the browser to that key, so only this server can read it; the con
 """
 import base64, io, json, os, re, shutil, subprocess, sys, tarfile, time, urllib.error, urllib.request
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 CP = os.environ.get("INFRA_CONTROL_PLANE", "").rstrip("/")
 KEY_FILE = os.environ.get("INFRA_AGENT_KEY_FILE", "/etc/infra/agent.key")
 CLI = os.environ.get("INFRA_CLI", "/opt/infra/bin/infra")
@@ -515,6 +515,19 @@ class Gate:
     def __init__(self, server_id, control_plane, deploy_root=DEPLOY_ROOT):
         self.server, self.cp, self.root = server_id, control_plane.rstrip("/"), deploy_root
         self.keys, self.keys_at, self.hosts, self.hosts_at = {}, 0.0, {}, 0.0
+        self.revoked, self.revoked_at = None, 0.0                 # None until the first list arrives: tokens refused
+
+    def load_revoked(self):
+        """Agent tokens to refuse, refreshed every minute. Until a list has been fetched, no token is accepted."""
+        if self.revoked is not None and time.time() - self.revoked_at < 60:
+            return
+        try:
+            with urllib.request.urlopen(f"{self.cp}/api/v1/preview-auth/revoked?server={self.server}", timeout=10) as r:
+                self.revoked, self.revoked_at = set(json.loads(r.read())["jtis"]), time.time()
+        except Exception as e:
+            log(f"gate: couldn't refresh revoked tokens ({e.__class__.__name__})")
+            if self.revoked is not None and time.time() - self.revoked_at > 900:
+                self.revoked = None                             # 15 minutes without a list: stop trusting tokens
 
     def load_keys(self, force=False):
         if not force and self.keys and time.time() - self.keys_at < 600:
@@ -569,9 +582,28 @@ class Gate:
                     if attempt or str(e) != "unknown key or algorithm":
                         return None
                     continue
-                ok = c.get("aud") == f"server:{self.server}" and c.get("host") == host and c.get("app") == app and c.get("env") == env
+                ok = (c.get("typ") != "agent" and c.get("aud") == f"server:{self.server}" and c.get("host") == host
+                      and c.get("app") == app and c.get("env") == env)
                 return c if ok else None
             return None
+
+        token = headers.get("X-Preview-Token")
+        if token:                                              # an agent: a header, never a redirect
+            self.load_revoked()
+            if self.revoked is None:
+                return 503, {}
+            for attempt in (False, True):
+                self.load_keys(force=attempt)
+                try:
+                    c = verify_pass(token, self.keys)
+                    break
+                except ValueError as e:
+                    c = None
+                    if attempt or str(e) != "unknown key or algorithm":
+                        break
+            ok = (c and c.get("typ") == "agent" and c.get("aud") == f"server:{self.server}" and c.get("app") == app
+                  and c.get("env") in ("", env) and c.get("jti") not in self.revoked)
+            return (200, {"X-Forwarded-User": str(c.get("sub", ""))[:64]}) if ok else (401, {})
 
         parts = urlsplit(uri)
         if parts.path == "/_infra/auth":
@@ -612,7 +644,8 @@ def run_gate():
             except Exception:
                 pass
             status, hdrs = gate.decide(self.headers, {k: v.value for k, v in jar.items()})
-            body = b"" if status in (200, 302) else b"No access to this preview.\n"
+            body = {200: b"", 302: b"", 401: b"Invalid, expired or revoked preview token.\n",
+                    503: b"The preview gate can't check tokens right now.\n"}.get(status, b"No access to this preview.\n")
             self.send_response(status)
             for k, v in hdrs.items():
                 self.send_header(k, v)

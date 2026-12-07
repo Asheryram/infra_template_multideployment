@@ -222,7 +222,7 @@ for svc in "${SERVICES[@]}"; do
   if [[ -n ${!svc_auth_var:-} ]]; then auth=${!svc_auth_var}; fi
   if [[ $PREVIEW_AUTH_ENABLED == true && $auth == true ]]; then
     if [[ $PREVIEW_ACCESS == members ]]; then
-      mw+=",preview-gate@file"                                 # org members, signed in through the control plane
+      mw+=",preview-gate@file,preview-gate-strip@file"        # members, guests, agent tokens (through the control plane)
     elif [[ ${PREVIEW_AUTH_MODE:-basic} == keycloak ]]; then
       mw+=",${STACK}-${svc}-sso@docker"; SVC_SSO[$svc]=1      # Keycloak login + role check (console /auth/preview)
     else

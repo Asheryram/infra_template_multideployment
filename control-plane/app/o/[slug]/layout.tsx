@@ -30,7 +30,7 @@ export default async function OrgLayout({ children, params }: { children: ReactN
             {admin && <li><Link href="/admin">Platform admin →</Link></li>}
           </ul>
         </details>
-        <nav><Link href={`/o/${org.slug}`}>Overview</Link><Link href={`/o/${org.slug}/members`}>Members</Link>{admin && <Link href="/admin">Admin</Link>}</nav>
+        <nav><Link href={`/o/${org.slug}`}>Overview</Link><Link href={`/o/${org.slug}/members`}>Members</Link><Link href={`/o/${org.slug}/groups`}>Groups</Link>{admin && <Link href="/admin">Admin</Link>}</nav>
         <form action={async () => { "use server"; await signOut({ redirectTo: "/" }); }}>
           <span className="muted">{u.login}</span> <button className="quiet">Sign out</button></form>
       </header>

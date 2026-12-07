@@ -59,6 +59,10 @@ label.choice.on { border-color: var(--accent); background: #f2f5fc; } label.choi
 details.panel { margin-top: 10px; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: #fff; }
 details.panel summary { cursor: pointer; font-weight: 600; color: var(--accent); }
 
+div.group { padding: 12px 0; border-bottom: 1px solid var(--line); } div.group:last-child { border-bottom: 0; }
+div.group h3 { margin-top: 0; } div.group .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+span.checks { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 8px; }
+
 /* ── phones ──────────────────────────────────────────────────────────────── */
 @media (max-width: 640px) {
   main { padding: 16px 14px 48px; }

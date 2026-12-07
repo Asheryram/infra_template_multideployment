@@ -10,3 +10,8 @@ http:
         trustForwardHeader: false
         authResponseHeaders:
           - X-Forwarded-User
+    # After the gate: agent tokens are for the gate only, never passed on to the app (preview code is untrusted).
+    preview-gate-strip:
+      headers:
+        customRequestHeaders:
+          X-Preview-Token: ""

@@ -111,7 +111,15 @@ the preview data or empty. Never prod. The app's `infra.yml` must declare its da
 
 ## Who can open previews (sign-in instead of a shared password)
 
-Project page → **Who can open previews** (admins): **Members** (the default) or **Shared password**.
+Project page → **Who can open previews** (admins). Three layers:
+
+| Layer | Who | How | Revoked |
+|---|---|---|---|
+| Members | everyone in the organization, **or** owners, admins and chosen **groups** (Groups page) | sign in with GitHub | within an hour of removal |
+| Guests | anyone with a **share link** (all previews or one), 1 hour to 30 days | open the link | withdraw: within an hour |
+| Agents | a named **access token** (all previews or one), 7 to 90 days | `X-Preview-Token` header; stripped before the app | revoke: within a minute |
+
+Or **Shared password**: the server's single preview password (the layers above then don't apply).
 
 With **Members**, a preview opens only for people signed in with GitHub who belong to the project's organization, at
 any role. Onboarding someone is just adding their GitHub username to the organization; removing them locks them out

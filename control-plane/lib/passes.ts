@@ -37,15 +37,16 @@ export async function jwks() {
   return { keys: [{ ...(await exportJWK(k.pub)), kid: k.kid, alg: "ES256", use: "sig" }] };
 }
 
-export async function issuePass(p: { serverId: string; host: string; app: string; env: string; login: string }) {
+export async function issuePass(p: { serverId: string; host: string; app: string; env: string; login: string; maxExp?: Date }) {
   const k = key();
+  const exp = Math.min(Math.floor(Date.now() / 1000) + PASS_TTL, p.maxExp ? Math.floor(p.maxExp.getTime() / 1000) : Infinity);
   return new SignJWT({ host: p.host, app: p.app, env: p.env })
     .setProtectedHeader({ alg: "ES256", kid: k.kid, typ: "JWT" })
     .setIssuer(process.env.PUBLIC_URL ?? "control-plane")
     .setAudience(`server:${p.serverId}`)
     .setSubject(p.login)
     .setIssuedAt()
-    .setExpirationTime(Math.floor(Date.now() / 1000) + PASS_TTL)
+    .setExpirationTime(exp)
     .setJti(crypto.randomUUID())
     .sign(k.priv);
 }
@@ -62,4 +63,19 @@ export async function envHosts(projectId: string, env: string) {
     try { if (u) hosts.add(new URL(u).host.toLowerCase()); } catch { /* not a URL */ }
   }
   return [...hosts];
+}
+
+/** An agent access token: a long-lived pass for one project's previews (all of them, or one environment), sent as the
+ *  X-Preview-Token header. It is never stored; its jti is, so it can be revoked (servers refresh a revocation list). */
+export async function issueAgentToken(p: { serverId: string; app: string; env: string; name: string; jti: string; expires: Date }) {
+  const k = key();
+  return new SignJWT({ typ: "agent", app: p.app, env: p.env })
+    .setProtectedHeader({ alg: "ES256", kid: k.kid, typ: "JWT" })
+    .setIssuer(process.env.PUBLIC_URL ?? "control-plane")
+    .setAudience(`server:${p.serverId}`)
+    .setSubject(`token:${p.name}`)
+    .setIssuedAt()
+    .setExpirationTime(Math.floor(p.expires.getTime() / 1000))
+    .setJti(p.jti)
+    .sign(k.priv);
 }

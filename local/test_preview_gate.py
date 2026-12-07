@@ -32,6 +32,11 @@ def sign(host=HOST, server=SERVER, app="shop", env="pr-7"):
                 server, host, app, env)
 
 
+def agent_token(env="", app="shop", server=SERVER, jti="11111111-1111-4111-8111-111111111111", days=30):
+    return node("process.stdout.write(await m.issueAgentToken({serverId: a[0], app: a[1], env: a[2], name: 'e2e bot', jti: a[3],"
+                " expires: new Date(Date.now() + a[4] * 86400000)}))", server, app, env, jti, days)
+
+
 class GateTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -47,9 +52,13 @@ class GateTest(unittest.TestCase):
         cls.gate.keys_at = time.time()
         cls.gate.load_keys = lambda force=False: None          # no network in tests
         cls.good = sign()
+        cls.gate.load_revoked = lambda: None
+        cls.gate.revoked = set()
 
-    def ask(self, uri="/", cookie=None, host=HOST, proto="https"):
+    def ask(self, uri="/", cookie=None, host=HOST, proto="https", token=None):
         h = {"X-Forwarded-Host": host, "X-Forwarded-Uri": uri, "X-Forwarded-Proto": proto}
+        if token:
+            h["X-Preview-Token"] = token
         return self.gate.decide(h, {agent.COOKIE: cookie} if cookie else {})
 
     def test_sign_in_round_trip(self):
@@ -90,6 +99,23 @@ class GateTest(unittest.TestCase):
         for rd in ("//evil.example.com/x", "https://evil.example.com", "/\\\\evil.example.com"):
             st, h = self.ask(f"/_infra/auth?pass={self.good}&rd={rd}")
             self.assertEqual((st, h["Location"]), (302, "/"), rd)
+
+
+class AgentTokens(GateTest):
+    def test_tokens(self):
+        any_preview, only_pr7 = agent_token(), agent_token(env="pr-7", jti="22222222-2222-4222-8222-222222222222")
+        self.assertEqual(self.ask(token=any_preview), (200, {"X-Forwarded-User": "token:e2e bot"}))
+        self.assertEqual(self.ask(token=only_pr7)[0], 200)
+        for bad in (agent_token(app="blog"), agent_token(server="5e1f0c2a-0000-4000-8000-000000000002"),
+                    agent_token(env="pr-8"), self.good, "garbage"):
+            self.assertEqual(self.ask(token=bad)[0], 401)           # a person's pass isn't a token, nor the other way round
+        self.assertEqual(self.ask(cookie=any_preview)[0], 302)
+        self.gate.revoked = {"11111111-1111-4111-8111-111111111111"}
+        self.assertEqual(self.ask(token=any_preview)[0], 401)
+        self.assertEqual(self.ask(token=only_pr7)[0], 200)
+        self.gate.revoked = None                                    # no revocation list yet: fail closed
+        self.assertEqual(self.ask(token=only_pr7)[0], 503)
+        self.gate.revoked = set()
 
 
 if __name__ == "__main__":

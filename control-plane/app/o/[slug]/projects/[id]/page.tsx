@@ -4,7 +4,9 @@ import { currentUser } from "@/auth";
 import { q } from "@/lib/db";
 import { CAN, Denied, atLeast, orgFor } from "@/lib/orgs";
 import { listVars, liveEnvs, projectIn, roleForScope } from "@/lib/vars";
-import { DeleteVariable, Destroy, PreviewAccess, Redeploy, VariableForm } from "./forms";
+import { DeleteVariable, Destroy, Redeploy, VariableForm } from "./forms";
+import { AgentTokens, GuestLinks, MembersAccess } from "../../access-forms";
+import { listAgentTokens, listGroups, listGuestLinks, previewGroups } from "@/lib/access";
 import { AutoCreate, EnvDatabases, PreviewDataForm, Rebuild } from "./db-forms";
 import { lastInfo, previewData, roleFor } from "@/lib/databases";
 
@@ -20,8 +22,9 @@ export default async function ProjectPage({ params }: { params: Promise<{ slug: 
   const org = await orgFor(u.id, slug);
   let p;
   try { p = await projectIn(org, id); } catch (e) { if (e instanceof Denied) notFound(); throw e; }
-  const [vars, envs, infos, preview, jobs] = await Promise.all([
+  const [vars, envs, infos, preview, groups, chosen, guests, tokens, jobs] = await Promise.all([
     listVars(p.id), liveEnvs(p.id), lastInfo(p.id), previewData(p.id),
+    listGroups(org.id), previewGroups(p.id), listGuestLinks(p.id), listAgentTokens(p.id),
     q<{ id: string; action: string; env: string; status: string; requested_by: string; created_at: Date }>(
       "SELECT id, action, env, status, requested_by, created_at FROM jobs WHERE project_id = $1 ORDER BY created_at DESC LIMIT 15", [p.id]),
   ]);
@@ -57,10 +60,23 @@ export default async function ProjectPage({ params }: { params: Promise<{ slug: 
           </tbody></table>)}
       </section>
 
-      <h3>Who can open previews</h3>
+      <h2>Who can open previews</h2>
       <section>
-        {isAdmin ? <PreviewAccess org={org.slug} project={p.id} current={p.preview_access} orgName={org.name} />
-          : <p>{p.preview_access === "members" ? `Members of ${org.name}, signed in with GitHub.` : "The server's shared preview password."}</p>}
+        {isAdmin ? (<>
+          <MembersAccess org={org.slug} project={p.id} orgName={org.name} access={p.preview_access} members={p.preview_members}
+            groups={groups.map((g) => ({ id: g.id, name: g.name, count: g.members.length }))} chosen={chosen} />
+          {p.preview_access === "members" && (<>
+            <h3>Guests: share links</h3>
+            <p className="hint">For people outside {org.name}, e.g. a client. Anyone with the link gets in until it expires or you withdraw it.</p>
+            <GuestLinks org={org.slug} project={p.id} envs={envNames.filter((e) => e.startsWith("pr-"))} links={guests} />
+            <h3>Agents: access tokens</h3>
+            <p className="hint">For coding agents, test runners and scripts. Sent as the <code>X-Preview-Token</code> header; the app never sees it.
+              Revoked tokens stop working within a minute.</p>
+            <AgentTokens org={org.slug} project={p.id} envs={envNames.filter((e) => e.startsWith("pr-"))} tokens={tokens}
+              previewUrl={envs.find((e) => e.env.startsWith("pr-"))?.url ?? ""} />
+          </>)}
+        </>) : (<p>{p.preview_access === "password" ? "The server's shared preview password."
+            : p.preview_members === "all" ? `Everyone in ${org.name}, signed in with GitHub.` : "Owners, admins and chosen groups."}</p>)}
       </section>
 
       <h2>Databases</h2>

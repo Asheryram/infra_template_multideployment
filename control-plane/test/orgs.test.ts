@@ -33,6 +33,7 @@ before(async () => {
   await c.query(sql("004_variables.sql"));
   await c.query(sql("005_databases.sql"));
   await c.query(sql("006_preview_access.sql"));
+  await c.query(sql("007_preview_access_layers.sql"));
   await c.end();
   db = await import("../lib/db.ts");
   orgs = await import("../lib/orgs.ts");
@@ -466,4 +467,71 @@ test("passes are only issued for the hosts an environment really serves", { skip
   await db.q("INSERT INTO jobs (project_id, server_id, action, env, status, finished_at) VALUES ($1, $2, 'destroy', 'pr-9', 'succeeded', now() + interval '1 second')",
     [a.p.id, a.p.server_id]);
   assert.deepEqual(await passes.envHosts(a.p.id, "pr-9"), []);              // removed preview: no more passes
+});
+
+// ── preview access layers ──────────────────────────────────────────────────────────────────────────────────────────
+const acc = () => import("../lib/access.ts");
+
+test("members: everyone, or owners/admins plus chosen groups; group membership ends with org membership", { skip }, async () => {
+  const x = await acc();
+  const a = await withEnvs("admin", []);
+  const viewer = await user(`gv-${nextGh}`), outsider = await user(`go-${nextGh}`);
+  await db.q("INSERT INTO memberships (org_id, user_id, role) VALUES ($1, $2, 'viewer')", [a.org.id, viewer]);
+  assert.equal((await x.memberMayOpen(viewer, a.p.id)).ok, true);                   // default: everyone in the org
+  assert.equal((await x.memberMayOpen(outsider, a.p.id)).why, "not-member");
+  const qa = await x.createGroup(a.org, "a", "QA");
+  await x.setPreviewMembers(a.org, a.p, "a", "groups", [qa]);
+  assert.equal((await x.memberMayOpen(viewer, a.p.id)).why, "not-in-group");
+  assert.equal((await x.memberMayOpen(a.member, a.p.id)).ok, true);                 // admins always
+  await x.setGroupMember(a.org, "a", qa, viewer, true);
+  assert.equal((await x.memberMayOpen(viewer, a.p.id)).ok, true);
+  assert.equal(await code(x.setGroupMember(a.org, "a", qa, outsider, true)), 404);  // only org members join groups
+  await db.q("DELETE FROM memberships WHERE org_id = $1 AND user_id = $2", [a.org.id, viewer]);
+  assert.equal((await x.memberMayOpen(viewer, a.p.id)).ok, false);                  // left the org: group no longer counts
+  const m = await withEnvs("maintainer", []);
+  assert.equal(await code(x.createGroup(m.org, "m", "Nope")), 403);
+  assert.equal(await code(x.setPreviewMembers(m.org, m.p, "m", "all", [])), 403);
+  const other = await withEnvs("admin", []);
+  assert.equal(await code(x.setPreviewMembers(other.org, other.p, "o", "groups", [qa])), 404);   // another org's group
+});
+
+test("guest links: expire, can be withdrawn, stop with a suspended org, never for prod", { skip }, async () => {
+  const x = await acc();
+  const a = await withEnvs("admin", ["pr-3"]);
+  const link = await x.createGuestLink(a.org, a.p, a.member, "a", "Ama at Acme", "", 72);
+  const token = link.split("/g/")[1];
+  const g = await x.guestLink(token);
+  assert.equal(g?.label, "Ama at Acme");
+  assert.equal(await code(x.createGuestLink(a.org, a.p, a.member, "a", "x", "prod", 1)), 403);
+  assert.equal(await code(x.createGuestLink(a.org, a.p, a.member, "a", "x", "", 24 * 31)), 403);
+  await db.q("UPDATE organizations SET suspended_at = now() WHERE id = $1", [a.org.id]);
+  assert.equal(await x.guestLink(token), null);
+  await db.q("UPDATE organizations SET suspended_at = NULL WHERE id = $1", [a.org.id]);
+  const [row] = await x.listGuestLinks(a.p.id);
+  await x.revokeGuestLink(a.org, a.p, "a", row.id);
+  assert.equal(await x.guestLink(token), null);
+  assert.equal(await x.guestLink("igl_not-a-real-token-at-all-xx"), null);
+  const m = await withEnvs("maintainer", []);
+  assert.equal(await code(x.createGuestLink(m.org, m.p, m.member, "m", "x", "", 1)), 403);
+});
+
+test("agent tokens: signed for one server and project, revocable, and refused after the project is deleted", { skip }, async () => {
+  process.env.AUTH_SECRET = "s".repeat(44);
+  const x = await acc();
+  const { jwtVerify, createLocalJWKSet } = await import("jose");
+  const passes = await import("../lib/passes.ts");
+  const a = await withEnvs("admin", []);
+  const t = await x.createAgentToken(a.org, a.p, a.member, "a", "e2e bot", "", 30);
+  const { payload } = await jwtVerify(t, createLocalJWKSet(await passes.jwks()), { audience: `server:${a.p.server_id}` });
+  assert.equal(payload.typ, "agent");
+  assert.equal(payload.app, "shop");
+  assert.equal(payload.sub, "token:e2e bot");
+  assert.equal(await code(x.createAgentToken(a.org, a.p, a.member, "a", "x", "", 91)), 403);
+  assert.deepEqual(await x.revokedFor(a.p.server_id), []);
+  await x.revokeAgentToken(a.org, a.p, "a", payload.jti!);
+  assert.deepEqual(await x.revokedFor(a.p.server_id), [payload.jti]);
+  const t2 = await x.createAgentToken(a.org, a.p, a.member, "a", "other", "", 7);
+  const jti2 = JSON.parse(Buffer.from(t2.split(".")[1], "base64url").toString()).jti;
+  await db.q("DELETE FROM projects WHERE id = $1", [a.p.id]);
+  assert.deepEqual((await x.revokedFor(a.p.server_id)).sort(), [payload.jti, jti2].sort());
 });
