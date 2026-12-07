@@ -23,7 +23,18 @@ if [[ ${HOST_MODE:-shared} != dedicated ]]; then
   exit 0
 fi
 
-if [[ -n ${ADMIN_SSH_PUBKEY:-} ]]; then add_key "$ADMIN_USER" "$ADMIN_SSH_PUBKEY"; fi
+if [[ -n ${ADMIN_SSH_PUBKEY:-} ]]; then
+  # Fresh VPS images often have only root: create the admin account. It logs in by key only and has no password,
+  # so it gets passwordless sudo (the same arrangement cloud images give their default user).
+  if ! id "$ADMIN_USER" &>/dev/null; then
+    useradd --create-home --shell /bin/bash --groups sudo "$ADMIN_USER"
+    printf '%s ALL=(ALL) NOPASSWD:ALL\n' "$ADMIN_USER" > "/etc/sudoers.d/90-infra-$ADMIN_USER"
+    chmod 440 "/etc/sudoers.d/90-infra-$ADMIN_USER"
+    visudo -cf "/etc/sudoers.d/90-infra-$ADMIN_USER"
+    echo "created admin user $ADMIN_USER (key login, passwordless sudo)"
+  fi
+  add_key "$ADMIN_USER" "$ADMIN_SSH_PUBKEY"
+fi
 
 admin_home=$(getent passwd "$ADMIN_USER" | cut -d: -f6 || true)
 if [[ -z $admin_home || ! -s $admin_home/.ssh/authorized_keys ]]; then
