@@ -26,6 +26,10 @@ if [[ -z $action || $action == -h || $action == --help ]]; then usage; fi
 shift
 load_infra_env
 
+# docker compose stats the working directory; when an admin runs this via sudo -u from their own home, that is
+# unreadable ("stat .: permission denied"). Every path below is absolute, so work from / instead.
+cd /
+
 P="$INFRA_ROOT/platform"
 T="$STATE_DIR/traefik"
 MANAGED="$STATE_DIR/platform-managed.yml"
