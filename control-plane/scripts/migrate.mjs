@@ -5,7 +5,8 @@ import path from "node:path";
 import pg from "pg";
 
 const dir = path.join(path.dirname(new URL(import.meta.url).pathname), "..", "migrations");
-const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
+const url = (process.env.DATABASE_URL ?? "").replace(/([?&])sslmode=(require|prefer|verify-ca)\b/, "$1sslmode=verify-full");
+const client = new pg.Client({ connectionString: url });
 await client.connect();
 try {
   await client.query("CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())");
