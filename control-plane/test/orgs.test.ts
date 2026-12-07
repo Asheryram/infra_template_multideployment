@@ -31,6 +31,7 @@ before(async () => {
   await c.query(sql("002_organizations.sql"));
   await c.query(sql("003_platform_admin.sql"));
   await c.query(sql("004_variables.sql"));
+  await c.query(sql("005_databases.sql"));
   await c.end();
   db = await import("../lib/db.ts");
   orgs = await import("../lib/orgs.ts");
@@ -256,7 +257,7 @@ test("renaming keeps the URL and is audited", { skip }, async () => {
 // ── variables and secrets ───────────────────────────────────────────────────────────────────────────────────────────
 import { generateKeyPairSync } from "node:crypto";
 
-async function projectWithServer(role: "maintainer" | "admin" | "operator") {
+async function projectWithServer(role: "maintainer" | "admin" | "operator" | "viewer") {
   const owner = await user(`vo-${nextGh}`), member = await user(`vm-${nextGh}`);
   const o = await createOrg(owner, `Vars ${nextGh}`);
   await db.q("INSERT INTO memberships (org_id, user_id, role) VALUES ($1, $2, $3)", [o.id, member, role]);
@@ -351,4 +352,90 @@ test("live environments: deployed and not destroyed since", { skip }, async () =
     [a.p.id, a.p.server_id, action, env, String(mins)]);
   await add("deploy", "prod", 30); await add("deploy", "pr-1", 20); await add("destroy", "pr-1", 10); await add("deploy", "pr-2", 5);
   assert.deepEqual((await vars.liveEnvs(a.p.id)).map((e) => e.env), ["prod", "pr-2"]);
+});
+
+// ── databases ───────────────────────────────────────────────────────────────────────────────────────────────────────
+async function withEnvs(role: "maintainer" | "admin" | "operator" | "viewer", envs: string[]) {
+  const x = await projectWithServer(role);
+  for (const e of envs) await db.q(
+    "INSERT INTO jobs (project_id, server_id, action, env, status, finished_at) VALUES ($1, $2, 'deploy', $3, 'succeeded', now())",
+    [x.p.id, x.p.server_id, e]);
+  return x;
+}
+const dbs = () => import("../lib/databases.ts");
+
+test("database operations follow the roles, and prod data is never wiped or overwritten from the dashboard", { skip }, async () => {
+  const d = await dbs();
+  const m = await withEnvs("maintainer", ["prod", "staging", "pr-4"]);
+  const act = (op: "info" | "create" | "wipe" | "seed", env: string, from = "") => code(d.dbAction(m.org, m.p, "m", op, env, { from }));
+  assert.equal(await act("info", "prod"), 200);
+  assert.equal(await act("create", "pr-4"), 200);
+  assert.equal(await act("wipe", "staging"), 200);
+  assert.equal(await act("seed", "pr-4", "staging"), 200);
+  assert.equal(await act("create", "prod"), 403);                       // admin only
+  assert.equal(await act("seed", "staging", "prod"), 403);              // real data: admin only
+  assert.equal(await act("wipe", "prod"), 403);
+  assert.equal(await act("seed", "prod", "staging"), 403);
+  assert.equal(await act("create", "develop"), 403);                    // not running
+  assert.equal(await act("seed", "pr-4", "pr-4"), 403);
+  const a = await withEnvs("admin", ["prod", "staging"]);
+  assert.equal(await code(d.dbAction(a.org, a.p, "a", "seed", "staging", { from: "prod" })), 200);
+  assert.equal(await code(d.dbAction(a.org, a.p, "a", "wipe", "prod")), 403);   // not even admins
+  const v = await withEnvs("viewer", ["staging"]);
+  assert.equal(await code(d.dbAction(v.org, v.p, "v", "info", "staging")), 200);
+  assert.equal(await code(d.dbAction(v.org, v.p, "v", "create", "staging")), 403);
+  const [j] = await db.q<{ params: Record<string, string> }>("SELECT params FROM jobs WHERE project_id = $1 AND params->>'op' = 'seed'", [m.p.id]);
+  assert.deepEqual(j.params, { op: "seed", env: "pr-4", from: "staging" });
+});
+
+test("preview data: sources are validated, live sources need clean-up or an explicit 'no real data'", { skip }, async () => {
+  const d = await dbs();
+  const m = await withEnvs("maintainer", ["prod", "staging"]);
+  const save = (x: Partial<import("../lib/databases.ts").PreviewInput>) =>
+    code(d.setPreviewData(m.org, m.p, m.member, "m", { db: "", source: "empty", ...x } as never));
+  assert.equal(await save({ source: "empty" }), 200);
+  assert.equal(await save({ source: "env", from: "staging" }), 403);                 // no scrub, no "no real data"
+  assert.equal(await save({ source: "env", from: "staging", noScrub: true }), 200);
+  assert.equal(await save({ source: "env", from: "prod", scrub: "UPDATE u SET e = 'x'" }), 403);   // maintainer
+  assert.equal(await save({ source: "env", from: "pr-1", noScrub: true }), 403);
+  assert.equal(await save({ source: "url", sealed: SEALED, keyId: m.keyId }), 403);  // needs scrub or noScrub
+  assert.equal(await save({ source: "url", sealed: SEALED, keyId: m.keyId, scrub: "DELETE FROM sessions" }), 200);
+  assert.equal(await save({ source: "link", sealed: "https://plain.example.com/dump", keyId: m.keyId }), 403);  // not sealed
+  assert.equal(await save({ source: "link", sealed: SEALED, keyId: "0000000000000000" }), 403);                // stale key
+  assert.equal(await save({ source: "link", sealed: SEALED, keyId: m.keyId }), 200);
+  const uid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+  const good = `https://abc123.public.blob.vercel-storage.com/uploads/${m.p.id}/${uid}-XyZ.enc`;
+  assert.equal(await save({ source: "upload", uploadUrl: good, uploadId: uid, keyId: m.keyId }), 200);
+  for (const bad of [`https://evil.com/uploads/${m.p.id}/${uid}.enc`, good.replace(m.p.id, "11111111-1111-1111-1111-111111111111"),
+                     `http://abc123.public.blob.vercel-storage.com/uploads/${m.p.id}/${uid}.enc`, `${good}?x=1`])
+    assert.equal(await save({ source: "upload", uploadUrl: bad, uploadId: uid, keyId: m.keyId }), 403, bad);
+  const a = await withEnvs("admin", ["prod"]);
+  assert.equal(await code(d.setPreviewData(a.org, a.p, a.member, "a", { db: "", source: "env", from: "prod", noScrub: true })), 403);  // prod: scrub required
+  assert.equal(await code(d.setPreviewData(a.org, a.p, a.member, "a", { db: "", source: "env", from: "prod", scrub: "UPDATE u SET e='x'" })), 200);
+});
+
+test("preview data jobs carry only sealed values, and an upload is used once", { skip }, async () => {
+  const d = await dbs();
+  const m = await withEnvs("maintainer", ["staging"]);
+  await d.setPreviewData(m.org, m.p, m.member, "m", { db: "", source: "url", sealed: SEALED, keyId: m.keyId, noScrub: true });
+  const [j] = await db.q<{ params: Record<string, unknown> }>("SELECT params FROM jobs WHERE project_id = $1 AND env = 'template'", [m.p.id]);
+  assert.deepEqual(j.params, { op: "template", source: "url", sealed: SEALED, key_id: m.keyId, no_scrub: true });
+  assert.equal(await code(d.rebuildPreviewData(m.org, m.p, "m", "")), 200);
+  const uid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+  await d.setPreviewData(m.org, m.p, m.member, "m", { db: "", source: "upload", uploadId: uid, keyId: m.keyId,
+    uploadUrl: `https://abc123.public.blob.vercel-storage.com/uploads/${m.p.id}/${uid}-Q.enc` });
+  assert.equal(await code(d.rebuildPreviewData(m.org, m.p, "m", "")), 403);           // re-upload instead
+  await d.setPreviewData(m.org, m.p, m.member, "m", { db: "", source: "empty" });
+  const [last] = await db.q<{ params: Record<string, unknown> }>(
+    "SELECT params FROM jobs WHERE project_id = $1 AND action = 'db' ORDER BY created_at DESC LIMIT 1", [m.p.id]);
+  assert.deepEqual(last.params, { op: "drop-template" });
+});
+
+test("automatic database creation never includes prod", { skip }, async () => {
+  const d = await dbs();
+  const m = await withEnvs("maintainer", []);
+  await d.setAutoCreate(m.org, m.p, "m", ["preview", "prod", "staging", "nonsense"]);
+  const p = await vars.projectIn(m.org, m.p.id);
+  assert.equal(p.auto_create, "preview,staging");
+  await assert.rejects(db.q("UPDATE projects SET auto_create = 'prod' WHERE id = $1", [m.p.id]));   // the database refuses too
 });

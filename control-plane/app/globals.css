@@ -47,6 +47,18 @@ pre.log { max-height: 60vh; overflow: auto; white-space: pre-wrap; }
 .pill { background: #eef0f4; color: var(--muted); }
 p.notice { margin: 0 0 12px; }
 
+ul.plain { list-style: none; padding: 0; margin: 0 0 6px; } ul.plain li { padding: 2px 0; }
+.dbenv .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 4px; }
+form.copy { display: inline-flex; gap: 6px; align-items: center; } form.copy select { min-width: 0; }
+button.quiet-btn { background: #eef0f4; color: var(--ink); }
+form.stack { display: grid; gap: 12px; margin-top: 12px; }
+textarea { font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 8px; border: 1px solid var(--line); border-radius: 6px; width: 100%; }
+fieldset.choices { border: 0; padding: 0; margin: 0; display: grid; gap: 8px; } fieldset.choices legend { font-weight: 600; margin-bottom: 6px; }
+label.choice { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); cursor: pointer; background: #fff; }
+label.choice.on { border-color: var(--accent); background: #f2f5fc; } label.choice input { min-width: 0; width: 18px; height: 18px; flex: 0 0 18px; margin: 2px 0 0; padding: 0; }
+details.panel { margin-top: 10px; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: #fff; }
+details.panel summary { cursor: pointer; font-weight: 600; color: var(--accent); }
+
 /* ── phones ──────────────────────────────────────────────────────────────── */
 @media (max-width: 640px) {
   main { padding: 16px 14px 48px; }
@@ -81,4 +93,9 @@ p.notice { margin: 0 0 12px; }
   table.cards td:first-child { font-size: 16px; }
   table.cards td select { min-height: 38px; }
   pre { font-size: 12px; }
+  textarea { font-size: 16px; }
+  label.choice input { min-height: 0; width: 20px; height: 20px; flex-basis: 20px; }
+  form.copy { display: flex; width: 100%; } form.copy select { flex: 1; }
+  .dbenv .actions > form.inline, .dbenv .actions > button { flex: 0 0 auto; }
+  table.cards td[data-label=""] .dbenv { width: 100%; text-align: left; }
 }

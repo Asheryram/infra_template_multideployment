@@ -30,7 +30,7 @@ export async function claimJob(serverId: string) {
   try {
     await c.query("BEGIN");
     const r = await c.query(
-      `SELECT j.id, j.project_id, j.action, j.env, j.tag, j.branch, j.commit_sha, j.bundle, p.app, p.repo
+      `SELECT j.id, j.project_id, j.action, j.env, j.tag, j.branch, j.commit_sha, j.bundle, j.params, j.requested_by, p.app, p.repo
          FROM jobs j JOIN projects p ON p.id = j.project_id
         WHERE j.server_id = $1 AND j.status = 'queued'
         ORDER BY j.created_at LIMIT 1 FOR UPDATE OF j SKIP LOCKED`, [serverId]);
@@ -52,14 +52,23 @@ export async function claimJob(serverId: string) {
 }
 
 /** The agent reports progress or the result. Only its own running jobs can be updated. */
-export async function reportJob(serverId: string, jobId: string, r: { status?: string; output?: string; url?: string; urls?: string }) {
+export async function reportJob(serverId: string, jobId: string,
+  r: { status?: string; output?: string; url?: string; urls?: string; result?: unknown }) {
   const final = r.status === "succeeded" || r.status === "failed";
-  const rows = await q(
+  // only a small, structured result is kept (db info: names, states, sizes)
+  const result = r.result && typeof r.result === "object" && JSON.stringify(r.result).length < 50_000 ? JSON.stringify(r.result) : null;
+  const rows = await q<{ id: string; params: { upload_url?: string } | null }>(
     `UPDATE jobs SET output = right($3, 20000), url = COALESCE($4, url), urls = COALESCE($5, urls),
             status = CASE WHEN $6 THEN $7::job_status ELSE status END,
-            finished_at = CASE WHEN $6 THEN now() ELSE finished_at END
-      WHERE id = $1 AND server_id = $2 AND status = 'running' RETURNING id`,
-    [jobId, serverId, r.output ?? "", r.url ?? null, r.urls ?? null, final, final ? r.status : "running"]);
+            finished_at = CASE WHEN $6 THEN now() ELSE finished_at END,
+            result = COALESCE($8::jsonb, result)
+      WHERE id = $1 AND server_id = $2 AND status = 'running' RETURNING id, params`,
+    [jobId, serverId, r.output ?? "", r.url ?? null, r.urls ?? null, final, final ? r.status : "running", result]);
+  const uploadUrl = rows[0]?.params?.upload_url;
+  if (final && uploadUrl) {
+    // the server has the (encrypted) upload now, or failed with it: either way it's not kept
+    try { const { del } = await import("@vercel/blob"); await del(uploadUrl); } catch { /* expires on its own after a day */ }
+  }
   if (rows.length === 1 && r.status === "succeeded") {
     // the server now has this version of the project's variables on disk
     await q(`UPDATE projects p SET vars_applied = GREATEST(p.vars_applied, j.vars_version)

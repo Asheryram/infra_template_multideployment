@@ -25,7 +25,7 @@ export default async function JobPage({ params }: { params: Promise<{ slug: stri
   return (
     <>
       <p><Link href={`/o/${org.slug}/projects/${j.project_id}`}>← {j.app}</Link></p>
-      <h1>{j.action === "sync-vars" ? "Variables → server" : `${j.action} ${j.env}`} <span className={`pill ${j.status === "failed" ? "bad" : j.status === "succeeded" ? "good" : ""}`}>{j.status}</span></h1>
+      <h1>{j.action === "sync-vars" ? "Variables → server" : j.action === "db" ? `Database: ${j.env}` : `${j.action} ${j.env}`} <span className={`pill ${j.status === "failed" ? "bad" : j.status === "succeeded" ? "good" : ""}`}>{j.status}</span></h1>
       <p className="lead">{j.app}{j.tag && <> · <code>{j.tag}</code></>} · requested by {j.requested_by || "—"}
         {j.url && <> · <a href={j.url}>open</a></>}</p>
       <section>

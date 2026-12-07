@@ -4,7 +4,7 @@
 #   E2E_PG=postgres://postgres@localhost:5432 bash test/e2e/run.sh
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd); CPDIR=$(cd "$HERE/../.." && pwd); AGENT=$(cd "$CPDIR/../agent" && pwd)/agent.py
-export E2E_DIR=$(mktemp -d); trap 'pkill -f "next dev -p 3100"; pkill -f "$AGENT"; rm -rf "$E2E_DIR"' EXIT
+E2E_DIR=$(mktemp -d); export E2E_DIR; trap 'pkill -f "next dev -p 3100"; pkill -f "$AGENT"; rm -rf "$E2E_DIR"' EXIT
 PG=${E2E_PG:?set E2E_PG to a Postgres URL without a database, e.g. postgres://postgres@localhost:5432}
 psql "$PG/postgres" -qc "DROP DATABASE IF EXISTS cp_e2e" -qc "CREATE DATABASE cp_e2e" >/dev/null
 export DATABASE_URL="$PG/cp_e2e"; P="psql $DATABASE_URL -tAq"
@@ -22,7 +22,7 @@ $P -c "INSERT INTO memberships (org_id, user_id, role) VALUES ('$OID', (SELECT i
 SID=$($P -c "INSERT INTO servers (org_id, name) VALUES ('$OID','vps-1') RETURNING id" | head -1)
 $P -c "INSERT INTO enroll_tokens VALUES ('$TH', '$SID', now() + interval '1 hour')"
 PID=$($P -c "INSERT INTO projects (org_id, server_id, app, repo) VALUES ('$OID','$SID','shop','acme/shop') RETURNING id" | head -1)
-cd "$E2E_DIR"; mkdir -p state srv
+cd "$E2E_DIR" || exit 1; mkdir -p state srv
 INFRA_CONTROL_PLANE=$CP INFRA_ALLOW_HTTP=1 INFRA_ENROLL_TOKEN=$TOKEN INFRA_AGENT_KEY_FILE=$E2E_DIR/agent.key INFRA_CLI=$HERE/fake-infra INFRA_STATE_DIR=$E2E_DIR/state DEPLOY_ROOT=$E2E_DIR/srv nohup python3 "$AGENT" > agent.log 2>&1 &
 sleep 3; [[ -s agent.key && $(stat -c %a agent.key) == 600 ]] && ok "agent enrolled, key stored mode 600" || bad "enrollment"
 code=$(curl -s -o /dev/null -w '%{http_code}' -X POST $CP/api/v1/agent/enroll -H 'Content-Type: application/json' -d "{\"token\":\"$TOKEN\"}"); [[ $code == 401 ]] && ok "enrollment token works only once" || bad "token reuse ($code)"

@@ -5,6 +5,8 @@ import { q } from "@/lib/db";
 import { CAN, Denied, atLeast, orgFor } from "@/lib/orgs";
 import { listVars, liveEnvs, projectIn, roleForScope } from "@/lib/vars";
 import { DeleteVariable, Destroy, Redeploy, VariableForm } from "./forms";
+import { AutoCreate, EnvDatabases, PreviewDataForm, Rebuild } from "./db-forms";
+import { lastInfo, previewData, roleFor } from "@/lib/databases";
 
 export const dynamic = "force-dynamic";
 
@@ -18,14 +20,19 @@ export default async function ProjectPage({ params }: { params: Promise<{ slug: 
   const org = await orgFor(u.id, slug);
   let p;
   try { p = await projectIn(org, id); } catch (e) { if (e instanceof Denied) notFound(); throw e; }
-  const [vars, envs, jobs] = await Promise.all([
-    listVars(p.id), liveEnvs(p.id),
+  const [vars, envs, infos, preview, jobs] = await Promise.all([
+    listVars(p.id), liveEnvs(p.id), lastInfo(p.id), previewData(p.id),
     q<{ id: string; action: string; env: string; status: string; requested_by: string; created_at: Date }>(
       "SELECT id, action, env, status, requested_by, created_at FROM jobs WHERE project_id = $1 ORDER BY created_at DESC LIMIT 15", [p.id]),
   ]);
   const canEditSome = atLeast(org.role, "maintainer"), isAdmin = atLeast(org.role, "admin");
   const stale = vars.filter((v) => v.secret && v.key_id !== p.enc_key_id);
   const pending = p.vars_version > p.vars_applied;
+  const info = new Map(infos.map((i) => [i.env, i]));
+  const dbIds = [...new Set(infos.flatMap((i) => i.result.databases.map((d) => d.id)))];
+  const envNames = envs.map((e) => e.env);
+  const pd = preview.find((x) => x.db_id === "") ?? preview[0] ?? null;
+  const SRC: Record<string, string> = { empty: "empty databases", env: "a copy of", link: "a dump file from a link", url: "a copy of an external Postgres", upload: "an uploaded dump file" };
 
   return (
     <>
@@ -48,6 +55,44 @@ export default async function ProjectPage({ params }: { params: Promise<{ slug: 
                 </td>
               </tr>))}
           </tbody></table>)}
+      </section>
+
+      <h2>Databases</h2>
+      <section>
+        {envs.length === 0 ? <p className="muted">Nothing running yet.</p> : (
+          <table className="cards"><thead><tr><th>Environment</th><th>Databases</th></tr></thead><tbody>
+            {envs.map((e) => {
+              const i = info.get(e.env);
+              const need = roleFor("create", e.env);
+              return (
+                <tr key={e.env}>
+                  <td data-label="Environment"><b>{e.env}</b>{i && <><br /><span className="hint">checked {when(i.at)}</span></>}</td>
+                  <td data-label="">
+                    <EnvDatabases org={org.slug} project={p.id} env={e.env} dbs={i ? i.result.databases : null}
+                      sources={envNames.filter((n) => !n.startsWith("pr-"))} canChange={!!need && atLeast(org.role, need)} canCopyProd={isAdmin} />
+                  </td>
+                </tr>);
+            })}
+          </tbody></table>)}
+        <p className="hint">Changing a database redeploys that environment so the app picks it up. Production data is never wiped or overwritten from here.</p>
+
+        <h3>Preview data</h3>
+        <p>New previews start with <b>{pd ? `${SRC[pd.source]}${pd.source === "env" ? ` ${pd.from_env}` : ""}` : "empty databases"}</b>
+          {pd?.status && <> · last build <Link href={`/o/${org.slug}/jobs/${pd.last_job}`} className={`status-${pd.status}`}>{pd.status}</Link>
+            {pd.finished_at && ` ${when(pd.finished_at)}`}</>}
+          {pd && (pd.scrub_sql || pd.check_sql) && <span className="muted"> · cleaned{pd.check_sql ? " and checked" : ""}</span>}</p>
+        {pd && pd.source !== "empty" && pd.source !== "upload" && canEditSome && <Rebuild org={org.slug} project={p.id} db={pd.db_id} />}
+        {canEditSome ? (
+          <details className="panel"><summary>Change where preview data comes from</summary>
+            <PreviewDataForm org={org.slug} project={p.id} pubkey={p.enc_pubkey} keyId={p.enc_key_id} dbIds={dbIds} envs={envNames}
+              isAdmin={isAdmin} current={pd ? { source: pd.source, from_env: pd.from_env, scrub_sql: pd.scrub_sql, check_sql: pd.check_sql, no_scrub: pd.no_scrub } : null} />
+          </details>) : <p className="muted">Maintainers choose where preview data comes from.</p>}
+
+        <h3>Create databases automatically</h3>
+        <p className="hint">On every deploy of these environments, a missing database is created: from the preview data above, or empty.
+          Production databases are always created by hand.</p>
+        {canEditSome ? <AutoCreate org={org.slug} project={p.id} current={p.auto_create.split(",").filter(Boolean)} />
+          : <p>{p.auto_create || "none"}</p>}
       </section>
 
       <h2>Variables and secrets</h2>
@@ -87,7 +132,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ slug: 
             {jobs.map((j) => (
               <tr key={j.id}>
                 <td data-label="When"><Link href={`/o/${org.slug}/jobs/${j.id}`}>{when(j.created_at)}</Link></td>
-                <td data-label="What">{j.action === "sync-vars" ? "variables → server" : `${j.action} ${j.env}`}</td>
+                <td data-label="What">{j.action === "sync-vars" ? "variables → server" : j.action === "db" ? `database: ${j.env}` : `${j.action} ${j.env}`}</td>
                 <td data-label="By">{j.requested_by || "—"}</td>
                 <td data-label="Status" className={`status-${j.status}`}>{j.status}</td>
               </tr>))}

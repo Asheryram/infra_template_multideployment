@@ -5,6 +5,7 @@ import { currentUser } from "@/auth";
 import { audit, q } from "@/lib/db";
 import { CAN, Denied, addMemberByLogin, atLeast, createInvite, orgFor, removeMember, setRole, type Role } from "@/lib/orgs";
 import { deleteVar, liveEnvs, projectIn, setPlain, setSecret } from "@/lib/vars";
+import { dbAction, rebuildPreviewData, setAutoCreate, setPreviewData, type PreviewSource } from "@/lib/databases";
 import { NAME, REPO } from "@/lib/rules";
 import { newToken, sha256 } from "@/lib/secrets";
 
@@ -204,5 +205,62 @@ export async function destroyPreview(_: Result, f: FormData): Promise<Result> {
       [p.id, p.server_id, env, `user:${u.login}`]);
     await audit(`user:${u.login}`, "env:destroy", `${p.app}/${env} job=${j.id}`, o.id);
     redirect(`/o/${o.slug}/jobs/${j.id}`);
+  });
+}
+
+// ── databases ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+export async function databaseAction(_: Result, f: FormData): Promise<Result> {
+  const u = await me();
+  let jobId = "", slug = "";
+  const r = await guarded(async () => {
+    const { o, p } = await projectFor(u, f);
+    const op = field(f, "op") as "info" | "create" | "wipe" | "seed", env = field(f, "env");
+    if (op === "wipe" && field(f, "confirm") !== env) return { error: `type ${env} to confirm` };
+    jobId = await dbAction(o, p, u.login, op, env, { db: field(f, "db"), from: field(f, "from") });
+    slug = o.slug;
+    return { ok: true };
+  });
+  if (jobId) redirect(`/o/${slug}/jobs/${jobId}`);
+  return r;
+}
+
+export async function savePreviewData(_: Result, f: FormData): Promise<Result> {
+  const u = await me();
+  let jobId = "", slug = "";
+  const r = await guarded(async () => {
+    const { o, p } = await projectFor(u, f);
+    jobId = await setPreviewData(o, p, u.id, u.login, {
+      db: field(f, "db"), source: field(f, "source") as PreviewSource, from: field(f, "from"),
+      sealed: field(f, "sealed"), keyId: field(f, "key_id"), uploadUrl: field(f, "upload_url"), uploadId: field(f, "upload_id"),
+      scrub: String(f.get("scrub") ?? ""), check: String(f.get("check") ?? ""), noScrub: field(f, "no_scrub") === "1",
+    });
+    slug = o.slug;
+    return { ok: true };
+  });
+  if (jobId) redirect(`/o/${slug}/jobs/${jobId}`);
+  return r;
+}
+
+export async function rebuildPreview(_: Result, f: FormData): Promise<Result> {
+  const u = await me();
+  let jobId = "", slug = "";
+  const r = await guarded(async () => {
+    const { o, p } = await projectFor(u, f);
+    jobId = await rebuildPreviewData(o, p, u.login, field(f, "db"));
+    slug = o.slug;
+    return { ok: true };
+  });
+  if (jobId) redirect(`/o/${slug}/jobs/${jobId}`);
+  return r;
+}
+
+export async function saveAutoCreate(_: Result, f: FormData): Promise<Result> {
+  const u = await me();
+  return guarded(async () => {
+    const { o, p } = await projectFor(u, f);
+    await setAutoCreate(o, p, u.login, f.getAll("auto").map(String));
+    revalidatePath(`/o/${o.slug}/projects/${p.id}`);
+    return { ok: true, message: "Saved. The server applies it from the next deploy." };
   });
 }

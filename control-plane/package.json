@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@vercel/blob": "2.9.0",
     "jose": "6.3.0",
     "next": "15.5.29",
     "next-auth": "5.0.0-beta.29",

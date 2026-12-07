@@ -82,3 +82,29 @@ Who can change what: maintainers manage Previews/develop/staging; only admins ch
 Operators redeploy non-prod; redeploying prod needs maintainer. Every change is in the organization's Activity log
 (names only, never values). If a server is reinstalled it gets a new key: secrets sealed to the old one are flagged
 "re-enter" on the project page.
+
+## Databases
+
+Project page → **Databases**. Per running environment: **Check** (names, sizes, states), **Create**, **Copy** another
+environment's data in, **Wipe** (type the environment's name). Each starts a job on the server (`infra db …`) and then
+redeploys that environment. Production data is never wiped or overwritten from the dashboard; creating a prod database
+and copying *from* prod need admin.
+
+**Preview data**: what every new preview's database starts with:
+
+| Source | How it reaches the server |
+|---|---|
+| Empty | nothing to copy; migrations create the tables |
+| Copy of an environment | the server copies it locally |
+| Link to a dump file | the link is sealed in the browser to the server's key; the server downloads it |
+| Postgres connection string | sealed the same way; the server dumps it (`infra db template --from-url-file`) |
+| Upload a dump file | encrypted in the browser in 8 MB AES-GCM chunks, stored encrypted in Vercel Blob, deleted as soon as the server has it (and after a day regardless) |
+
+pg_dump archives and plain `.sql`, gzipped or not. Optional **clean-up SQL** runs before previews can use the data;
+**check SQL** must return no rows or the build is refused and the previous data stays. Live sources (an environment, a
+connection string) need clean-up SQL or an explicit "holds no real data"; copying prod needs admin *and* clean-up SQL.
+On the server all of this runs as the template's own Postgres role, never the superuser, so a hostile dump can't reach
+other apps' data or run programs.
+
+**Create databases automatically** (default: previews): a missing database is created on deploy for these classes, from
+the preview data or empty. Never prod. The app's `infra.yml` must declare its databases (`databases:` under a service).

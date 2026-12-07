@@ -21,12 +21,12 @@ export const scopeClass = (scope: string) => scope.split(".")[0];
 export const roleForScope = (scope: string): Role => (["prod", "common"].includes(scopeClass(scope)) ? "admin" : "maintainer");
 
 export type Project = { id: string; app: string; repo: string; prod_branch: string; server_id: string; server: string;
-  enc_pubkey: string | null; enc_key_id: string | null; vars_version: number; vars_applied: number };
+  enc_pubkey: string | null; enc_key_id: string | null; vars_version: number; vars_applied: number; auto_create: string };
 
 export async function projectIn(org: Org, projectId: string): Promise<Project> {
   if (!/^[0-9a-f-]{36}$/.test(projectId)) throw new Denied(404, "no such project");
   const [p] = await q<Project>(
-    `SELECT p.id, p.app, p.repo, p.prod_branch, p.server_id, s.name AS server, s.enc_pubkey, s.enc_key_id, p.vars_version, p.vars_applied
+    `SELECT p.id, p.app, p.repo, p.prod_branch, p.server_id, s.name AS server, s.enc_pubkey, s.enc_key_id, p.vars_version, p.vars_applied, p.auto_create
        FROM projects p JOIN servers s ON s.id = p.server_id WHERE p.id = $1 AND p.org_id = $2`, [projectId, org.id]);
   if (!p) throw new Denied(404, "no such project");
   return p;

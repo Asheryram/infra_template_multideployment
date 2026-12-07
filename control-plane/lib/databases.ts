@@ -1,0 +1,182 @@
+// Databases from the dashboard. The work happens on the server (`infra db …`, run by the agent as a `db` job); this
+// module decides who may ask for what and remembers where preview data comes from.
+//
+// Who may do what:
+//   look (info)                         viewer
+//   create / wipe / copy into non-prod  maintainer (wipe and copy are never allowed INTO prod from here)
+//   create in prod                      admin
+//   copy FROM prod (real data)          admin
+//   preview data source and building it maintainer; from prod: admin, with clean-up SQL
+import { pool, q } from "./db";
+import { Denied, atLeast, type Org } from "./orgs";
+import { SEALED, liveEnvs, type Project } from "./vars";
+
+export const ENV = /^[a-z0-9]([a-z0-9-]{0,28}[a-z0-9])?$/;
+export const DBID = /^[a-z0-9-]+:[A-Za-z_][A-Za-z0-9_]*$/;
+export const AUTO = ["preview", "develop", "staging"] as const;
+export const envClass = (env: string) => (env.startsWith("pr-") ? "preview" : env);
+
+type Op = "info" | "create" | "wipe" | "seed";
+
+export function roleFor(op: Op, env: string, from = ""): "viewer" | "maintainer" | "admin" | null {
+  if (op === "info") return "viewer";
+  if (op === "wipe" || op === "seed") {
+    if (env === "prod") return null;                       // never from the dashboard
+    if (op === "seed" && from === "prod") return "admin";
+    return "maintainer";
+  }
+  return env === "prod" ? "admin" : "maintainer";
+}
+
+async function queue(org: Org, p: Project, login: string, params: Record<string, unknown>, detail: string) {
+  const c = await pool.connect();
+  try {
+    await c.query("BEGIN");
+    const { rows: [j] } = await c.query<{ id: string }>(
+      `INSERT INTO jobs (project_id, server_id, action, env, params, requested_by) VALUES ($1, $2, 'db', $3, $4, $5) RETURNING id`,
+      [p.id, p.server_id, String(params.env ?? params.op), JSON.stringify(params), `user:${login}`]);
+    await c.query("INSERT INTO audit (actor, action, detail, org_id) VALUES ($1, $2, $3, $4)",
+      [`user:${login}`, `db:${params.op}`, `${p.app} ${detail} job=${j.id}`, org.id]);
+    await c.query("COMMIT");
+    return j.id;
+  } catch (e) { await c.query("ROLLBACK"); throw e; } finally { c.release(); }
+}
+
+/** One operation on one environment's database(s). Returns the job id. */
+export async function dbAction(org: Org, p: Project, login: string, op: Op, env: string, opts: { db?: string; from?: string } = {}) {
+  const db = opts.db ?? "", from = opts.from ?? "";
+  if (!["info", "create", "wipe", "seed"].includes(op)) throw new Denied(403, "unknown operation");
+  if (!ENV.test(env)) throw new Denied(403, "bad environment");
+  if (db && !DBID.test(db)) throw new Denied(403, "bad database id");
+  const need = roleFor(op, env, from);
+  if (!need) throw new Denied(403, op === "wipe" ? "production data can't be wiped from the dashboard" : "nothing is copied into production from the dashboard");
+  if (!atLeast(org.role, need)) throw new Denied(403, `this needs the ${need} role`);
+  const live = (await liveEnvs(p.id)).map((e) => e.env);
+  if (!live.includes(env)) throw new Denied(403, `${env} isn't running`);
+  if (op === "seed") {
+    if (!ENV.test(from) || from === env) throw new Denied(403, "choose another environment to copy from");
+    if (!live.includes(from)) throw new Denied(403, `${from} isn't running`);
+  }
+  return queue(org, p, login, { op, env, ...(db ? { db } : {}), ...(op === "seed" ? { from } : {}) },
+    `${op} ${env}${db ? ` ${db}` : ""}${from ? ` from ${from}` : ""}`);
+}
+
+/** The newest database listing the server sent for an environment. */
+export async function lastInfo(projectId: string) {
+  return q<{ env: string; result: { databases: { id: string; service: string; inject_as: string; name: string; created: boolean;
+    exists: boolean; wiped: boolean; size: string }[] }; at: Date }>(
+    `SELECT DISTINCT ON (env) env, result, finished_at AS at FROM jobs
+      WHERE project_id = $1 AND action = 'db' AND params->>'op' = 'info' AND status = 'succeeded' AND result IS NOT NULL
+      ORDER BY env, finished_at DESC`, [projectId]);
+}
+
+// ── preview data ─────────────────────────────────────────────────────────────────────────────────────────────────
+export type PreviewSource = "empty" | "env" | "url" | "link" | "upload";
+export type PreviewInput = {
+  db: string; source: PreviewSource; from?: string; sealed?: string; keyId?: string; uploadUrl?: string; uploadId?: string;
+  scrub?: string; check?: string; noScrub?: boolean;
+};
+
+const UPLOAD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** Our Blob store's files for this project only: https://<store>.public.blob.vercel-storage.com/uploads/<project>/<id>-<suffix>.enc */
+export function uploadUrlOk(url: string, projectId: string, uploadId: string) {
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" && /^[a-z0-9]+\.public\.blob\.vercel-storage\.com$/.test(u.hostname)
+      && u.pathname.startsWith(`/uploads/${projectId}/${uploadId}`) && UPLOAD_ID.test(uploadId) && !u.search && !u.hash;
+  } catch { return false; }
+}
+
+export async function previewData(projectId: string) {
+  return q<{ db_id: string; source: PreviewSource; from_env: string | null; scrub_sql: string; check_sql: string; no_scrub: boolean;
+    key_id: string | null; last_job: string | null; status: string | null; finished_at: Date | null; updated_by: string | null; updated_at: Date }>(
+    `SELECT d.db_id, d.source, d.from_env, d.scrub_sql, d.check_sql, d.no_scrub, d.key_id, d.last_job, j.status, j.finished_at,
+            u.login AS updated_by, d.updated_at
+       FROM preview_data d LEFT JOIN jobs j ON j.id = d.last_job LEFT JOIN users u ON u.id = d.updated_by
+      WHERE d.project_id = $1 ORDER BY d.db_id`, [projectId]);
+}
+
+function templateParams(projectId: string, row: { db_id: string; source: string; from_env: string | null; sealed: string | null;
+  key_id: string | null; upload_url: string | null; upload_id: string | null; scrub_sql: string; check_sql: string; no_scrub: boolean }) {
+  if (row.source === "empty") return { op: "drop-template", ...(row.db_id ? { db: row.db_id } : {}) };
+  return {
+    op: "template", source: row.source, ...(row.db_id ? { db: row.db_id } : {}),
+    ...(row.source === "env" ? { from: row.from_env } : {}),
+    ...(row.sealed ? { sealed: row.sealed } : {}), ...(row.key_id ? { key_id: row.key_id } : {}),
+    ...(row.source === "upload" ? { upload_url: row.upload_url, upload_id: row.upload_id } : {}),
+    ...(row.scrub_sql ? { scrub: row.scrub_sql } : {}), ...(row.check_sql ? { check: row.check_sql } : {}),
+    ...(row.no_scrub ? { no_scrub: true } : {}),
+  };
+}
+
+/** Save where preview data comes from and build it now. Sealed values are opaque here; the agent opens them. */
+export async function setPreviewData(org: Org, p: Project, userId: string, login: string, d: PreviewInput) {
+  if (!atLeast(org.role, "maintainer")) throw new Denied(403, "changing preview data needs the maintainer role");
+  if (d.db && !DBID.test(d.db)) throw new Denied(403, "bad database id");
+  if (!["empty", "env", "url", "link", "upload"].includes(d.source)) throw new Denied(403, "unknown source");
+  const scrub = (d.scrub ?? "").trim(), check = (d.check ?? "").trim();
+  if (scrub.length > 100000 || check.length > 100000) throw new Denied(403, "SQL: at most 100 000 characters");
+  if (d.source === "env") {
+    if (!ENV.test(d.from ?? "")) throw new Denied(403, "choose an environment");
+    if (d.from === "prod" && !atLeast(org.role, "admin")) throw new Denied(403, "copying production data needs the admin role");
+    if (d.from === "prod" && !scrub) throw new Denied(403, "data from production must be cleaned: add clean-up SQL");
+    if (d.from!.startsWith("pr-")) throw new Denied(403, "previews can't be the source of preview data");
+  }
+  if ((d.source === "env" || d.source === "url") && !scrub && !d.noScrub)
+    throw new Denied(403, "this source may hold real data: add clean-up SQL, or tick \"holds no real data\"");
+  if (d.source === "url" || d.source === "link") {
+    if (!SEALED.test(d.sealed ?? "")) throw new Denied(403, "the encrypted value is malformed");
+    if (!p.enc_key_id || d.keyId !== p.enc_key_id) throw new Denied(403, "the server's key changed: reload and enter it again");
+  }
+  if (d.source === "upload") {
+    if (!uploadUrlOk(d.uploadUrl ?? "", p.id, d.uploadId ?? "")) throw new Denied(403, "that upload doesn't belong to this project");
+    if (!p.enc_key_id || d.keyId !== p.enc_key_id) throw new Denied(403, "the server's key changed: reload and upload again");
+  }
+  const row = {
+    db_id: d.db, source: d.source, from_env: d.source === "env" ? d.from! : null,
+    sealed: d.source === "url" || d.source === "link" ? d.sealed! : null,
+    key_id: ["url", "link", "upload"].includes(d.source) ? d.keyId! : null,
+    upload_url: d.source === "upload" ? d.uploadUrl! : null, upload_id: d.source === "upload" ? d.uploadId! : null,
+    scrub_sql: scrub, check_sql: check, no_scrub: !!d.noScrub && !scrub,
+  };
+  const c = await pool.connect();
+  try {
+    await c.query("BEGIN");
+    const params = templateParams(p.id, row);
+    const { rows: [j] } = await c.query<{ id: string }>(
+      `INSERT INTO jobs (project_id, server_id, action, env, params, requested_by) VALUES ($1, $2, 'db', 'template', $3, $4) RETURNING id`,
+      [p.id, p.server_id, JSON.stringify(params), `user:${login}`]);
+    await c.query(`INSERT INTO preview_data (project_id, db_id, source, from_env, sealed, key_id, upload_url, upload_id, scrub_sql, check_sql,
+                                             no_scrub, last_job, updated_by, updated_at)
+                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, now())
+                   ON CONFLICT (project_id, db_id) DO UPDATE SET source = $3, from_env = $4, sealed = $5, key_id = $6, upload_url = $7,
+                     upload_id = $8, scrub_sql = $9, check_sql = $10, no_scrub = $11, last_job = $12, updated_by = $13, updated_at = now()`,
+      [p.id, row.db_id, row.source, row.from_env, row.sealed, row.key_id, row.upload_url, row.upload_id, row.scrub_sql, row.check_sql,
+       row.no_scrub, j.id, userId]);
+    await c.query("INSERT INTO audit (actor, action, detail, org_id) VALUES ($1, 'db:preview-data', $2, $3)",
+      [`user:${login}`, `${p.app}${d.db ? ` ${d.db}` : ""} source=${d.source}${row.from_env ? ` from=${row.from_env}` : ""}${scrub ? " scrubbed" : ""}${check ? " checked" : ""} job=${j.id}`, org.id]);
+    await c.query("COMMIT");
+    return j.id;
+  } catch (e) { await c.query("ROLLBACK"); throw e; } finally { c.release(); }
+}
+
+/** Build the preview data again from the saved source (fresh copy of an environment, link or database). */
+export async function rebuildPreviewData(org: Org, p: Project, login: string, db: string) {
+  if (!atLeast(org.role, "maintainer")) throw new Denied(403, "this needs the maintainer role");
+  const [row] = await q<Parameters<typeof templateParams>[1]>("SELECT * FROM preview_data WHERE project_id = $1 AND db_id = $2", [p.id, db]);
+  if (!row) throw new Denied(404, "no preview data source saved yet");
+  if (row.source === "upload") throw new Denied(403, "an upload is used once: upload the file again");
+  if (row.key_id && row.key_id !== p.enc_key_id) throw new Denied(403, "the server's key changed: enter the link again");
+  if (row.source === "env" && row.from_env === "prod" && !atLeast(org.role, "admin")) throw new Denied(403, "copying production data needs the admin role");
+  const id = await queue(org, p, login, { ...templateParams(p.id, row), env: "template" }, `rebuild preview data${db ? ` ${db}` : ""}`);
+  await q("UPDATE preview_data SET last_job = $3 WHERE project_id = $1 AND db_id = $2", [p.id, db, id]);
+  return id;
+}
+
+/** Which environment classes get their databases created on deploy (previews by default). Never prod. */
+export async function setAutoCreate(org: Org, p: Project, login: string, classes: string[]) {
+  if (!atLeast(org.role, "maintainer")) throw new Denied(403, "this needs the maintainer role");
+  const list = AUTO.filter((c) => classes.includes(c));
+  await q("UPDATE projects SET auto_create = $2 WHERE id = $1", [p.id, list.join(",")]);
+  return queue(org, p, login, { op: "settings", env: "settings", auto_create: list }, `auto-create ${list.join(",") || "none"}`);
+}
