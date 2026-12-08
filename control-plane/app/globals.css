@@ -508,3 +508,6 @@ a.logs-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 .env-pills { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
 .env-pills a { padding: 6px 12px; border: 1px solid var(--rope); border-radius: 999px; color: var(--mist); text-decoration: none; font: 13px var(--mono); }
 .env-pills a.on { border-color: var(--beacon); color: var(--foam); background: rgba(255, 179, 71, .08); }
+.env-pills button { padding: 6px 12px; min-height: 0; border: 1px solid var(--rope); border-radius: 999px; background: transparent; color: var(--mist); font: 13px var(--mono); }
+.env-pills button.on { border-color: var(--beacon); color: var(--foam); background: rgba(255, 179, 71, .08); }
+.env-pills button:hover { box-shadow: none; color: var(--foam); }

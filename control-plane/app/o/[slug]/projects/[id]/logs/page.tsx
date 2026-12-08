@@ -7,12 +7,13 @@ import { liveEnvs, projectIn } from "@/lib/vars";
 import { Refresh } from "../../../jobs/[id]/refresh";
 import { Card, StatusBadge, ago, who } from "../../../../../ui";
 import { AskLogs } from "./ask";
+import { LogView } from "./view";
 
 export const dynamic = "force-dynamic";
 
 /** An environment's app output: the last lines its containers wrote, fetched from the server on request. */
 export default async function LogsPage({ params, searchParams }: {
-  params: Promise<{ slug: string; id: string }>; searchParams: Promise<{ env?: string }>;
+  params: Promise<{ slug: string; id: string }>; searchParams: Promise<{ env?: string; service?: string }>;
 }) {
   const [{ slug, id }, sp] = await Promise.all([params, searchParams]);
   const u = (await currentUser())!;
@@ -37,8 +38,9 @@ export default async function LogsPage({ params, searchParams }: {
         {j && <p className="row-sub">Asked by {who(j.requested_by)} {ago(j.created_at)} <StatusBadge status={j.status} /></p>}
         {oldAgent
           ? <p className="error">{p.server}&apos;s agent is too old to send app output. On the server: <code>sudo infra-agent-update</code></p>
+          : j?.status === "succeeded" && j.output ? <LogView output={j.output} initial={sp.service} />
           : <pre className="log">{j ? (j.output || (busy ? "Waiting for the server…" : "No output.")) : "Asking the server…"}</pre>}
-        <p className="hint">The last lines each of the environment&apos;s containers wrote, newest at the bottom. Secrets are blanked on your
+        <p className="hint">The last lines each of the environment&apos;s containers wrote, one tab per service, newest at the bottom. Secrets are blanked on your
           server before the lines leave it. Only the newest request is kept.</p>
       </Card>
     </>
