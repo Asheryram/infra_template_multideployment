@@ -44,8 +44,12 @@ export async function POST(req: Request) {
     [p.id, p.server_id, body.action, body.env, body.tag ?? "", branch, body.commit || who.sha, body.action === "deploy" ? body.bundle : null,
      `repo:${who.repository}`, body.action === "deploy" ? pullToken(body.pull_token) : null]);
   await audit(`repo:${who.repository}`, `deploy:${body.action}`, `${p.app}/${body.env} tag=${body.tag ?? ""} job=${job.id} actor=${who.actor}`, p.org_id);
-  const [o] = await q<{ slug: string }>("SELECT slug FROM orgs WHERE id = $1", [p.org_id]);
-  // where people (and agents with a dashboard login) read this environment's app output; goes on the PR comment
-  const logs = o ? `${cpUrl()}/o/${o.slug}/projects/${p.id}/logs?env=${encodeURIComponent(body.env)}` : "";
+  // where people (and agents with a dashboard login) read this environment's app output; goes on the PR comment.
+  // A convenience only: it can never fail the deploy, which is already queued.
+  let logs = "";
+  try {
+    const [o] = await q<{ slug: string }>("SELECT slug FROM organizations WHERE id = $1", [p.org_id]);
+    if (o) logs = `${cpUrl()}/o/${o.slug}/projects/${p.id}/logs?env=${encodeURIComponent(body.env)}`;
+  } catch (e) { console.error("deploy: no logs link", e); }
   return json(202, { job: job.id, project: p.id, logs });
 }

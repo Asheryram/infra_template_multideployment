@@ -31,6 +31,7 @@ B=$(tar -C repo/.infradeploy -czf - . | base64 -w0)
 req() { jq -n --arg project "$1" --arg action "$2" --arg env "$3" --arg bundle "$B" '{project:$project, action:$action, env:$env, tag:"sha-abc", branch:"feat/x", commit:"abc123", bundle:$bundle}'; }
 T=$(sign acme/shop refs/pull/7/merge)
 r=$(curl -s -X POST $CP/api/v1/deploy -H "Authorization: Bearer $T" -H 'Content-Type: application/json' -d "$(req $PID deploy pr-7)"); JOB=$(jq -r .job <<<"$r")
+jq -e '.logs | test("/projects/.+/logs\\?env=pr-7$")' <<<"$r" >/dev/null && ok "deploy answer links the preview's logs" || bad "logs link ($r)"
 [[ $JOB =~ ^[0-9a-f-]{36}$ ]] && ok "deploy accepted from the registered repo" || bad "deploy: $r"
 for _ in $(seq 1 30); do st=$(curl -s $CP/api/v1/jobs/$JOB -H "Authorization: Bearer $T" | jq -r .status); [[ $st == succeeded || $st == failed ]] && break; sleep 1; done
 [[ $st == succeeded ]] && ok "agent ran the job: succeeded" || bad "job status $st"
