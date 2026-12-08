@@ -73,6 +73,10 @@ export default function Docs() {
             or any registry (<a href="#registries">other registries</a>). Private is fine.</td></tr>
           <tr><td><code>build_context</code>, <code>dockerfile</code></td><td>Optional: build from a folder (default the repo root,
             with <code>Dockerfile</code> in it).</td></tr>
+          <tr><td><code>build_secrets</code></td><td>Optional: names of repository secrets the image build may read, for example a token
+            to download a private package: <code>build_secrets: [NPM_TOKEN]</code>, used in the Dockerfile as
+            <code>RUN --mount=type=secret,id=NPM_TOKEN</code>. Never stored in the image or the log. Add
+            <code>secrets: inherit</code> under the Shiplet job in <code>.github/workflows/shiplet.yml</code>.</td></tr>
           <tr><td><code>port</code></td><td>The port the app listens on; it also gets <code>$PORT</code>.</td></tr>
           <tr><td><code>health_path</code></td><td>Checked after each rollout; answer 200 when ready. Production rolls back if the new
             version isn&apos;t healthy.</td></tr>

@@ -274,6 +274,12 @@ def validate(manifest):
         if df and not PATH_RE.match(str(df)):
             err(f"service {svc!r}: 'dockerfile' contains invalid characters")
 
+        # build_secrets: names of the repository's GitHub Actions secrets the image build may read (as BuildKit secret
+        # mounts: never in the image or its layers). Only names: the values stay in GitHub.
+        bs = cfg.get('build_secrets', [])
+        if not isinstance(bs, list) or len(bs) > 10 or not all(isinstance(n, str) and re.fullmatch(r'[A-Z][A-Z0-9_]{0,63}', n) for n in bs):
+            err(f"service {svc!r}: 'build_secrets' must be a list of up to 10 secret names (CAPITALS, digits, _)")
+
         for cls, val in (cfg.get('host', {}) or {}).items():
             if not HOST_RE.match(str(val)):
                 err(f"service {svc!r}: host.{cls} {val!r} is not a valid hostname")

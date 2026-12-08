@@ -12,6 +12,7 @@ services:
     port: 3000                      # the port your app listens on (it also gets $PORT)
     health_path: /                  # a path that answers 200 once the app is up
     required_env: []                # variables the app can't start without, e.g. [SESSION_SECRET]
+    # build_secrets: [NPM_TOKEN]    # repo secrets the image build may read (RUN --mount=type=secret,id=NPM_TOKEN)
     databases: []                   # a Postgres database per environment, e.g.:
     #  - inject_as: DATABASE_URL
     #    auto_create: [preview]     # every pull request gets its own, from your preview data
@@ -49,6 +50,7 @@ jobs:
     uses: ${PIPELINE}
     with:
       control-plane: __CP__
+    # secrets: inherit              # only if a service in infra.yml lists build_secrets
 `;
 
 export const AGENTS_MD = `## Deploying (Shiplet)

@@ -16,6 +16,8 @@ reject() { # description, yaml
   if python3 "$PARSE" "$tmp" >/dev/null 2>&1; then echo "expected rejection: $1" >&2; exit 1; fi
 }
 reject "reserved app name"       $'name: console\nservices:\n  web:\n    image: x/y'
+reject "build secret, bad name"  $'name: shop\nservices:\n  web:\n    image: x/y\n    build_secrets: [contract-token]'
+reject "build secrets, not list" $'name: shop\nservices:\n  web:\n    image: x/y\n    build_secrets: CONTRACT_TOKEN'
 reject "missing image"           $'name: t\nservices:\n  web:\n    port: 80'
 reject "no services"             $'name: t'
 reject "bad env key"             $'name: t\nservices:\n  web:\n    image: x/y\n    required_env: ["BAD KEY"]'

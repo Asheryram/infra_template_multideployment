@@ -18,6 +18,9 @@ services:
     health_path: /health        # probed through Traefik after rollout (default /). Container health comes from the image's own HEALTHCHECK.
     # build_context: .          # read by CI (default: repo root)
     # dockerfile: Dockerfile    # path from repo root (default: <build_context>/Dockerfile)
+    # build_secrets: [NPM_TOKEN] # repository secrets (GitHub → Settings → Secrets → Actions) the build may read, as
+    #                            # `RUN --mount=type=secret,id=NPM_TOKEN`: never stored in the image. Needs
+    #                            # `secrets: inherit` in .github/workflows/shiplet.yml.
 
     # Keys this service MUST have (from .infradeploy/env or console variables). A missing
     # key blocks the deploy before anything changes. Add a key here in the same PR as the feature.

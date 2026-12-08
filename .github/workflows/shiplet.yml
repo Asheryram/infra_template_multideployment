@@ -12,6 +12,9 @@
 #   2. build    builds and pushes every service in .infradeploy/infra.yml to its `image:` (tag sha-<commit>)
 #   3. deploy   deploys that tag; on a pull request, comments the preview URL (or the reason it failed)
 #   4. destroy  when a pull request closes, removes its preview, database and PR-only variables
+# Build secrets: a service's `build_secrets: [NAME]` in infra.yml lets its image build read those repository secrets as
+# BuildKit secret mounts (RUN --mount=type=secret,id=NAME): never in the image, its layers or the log. The calling
+# workflow passes them with `secrets: inherit`.
 # Registries: GitHub's (ghcr.io) needs nothing. Any other (Docker Hub, GitLab, …): pass `secrets: registry-username` and
 # `registry-password` so the build can push; for a PRIVATE image there, also add a read-only login in Shiplet (project →
 # Settings → Private registry) so your server can pull. GitHub's private images: the deploy hands the server this run's
@@ -84,7 +87,8 @@ jobs:
               # a first part with a dot or a port is a registry host; otherwise it's Docker Hub (you/app)
               registry = first if ("/" in image and ("." in first or ":" in first or first == "localhost")) else "docker.io"
               out.append({"service": name, "image": image, "context": ctx, "registry": registry,
-                          "dockerfile": str(svc.get("dockerfile") or ctx.rstrip("/") + "/Dockerfile")})
+                          "dockerfile": str(svc.get("dockerfile") or ctx.rstrip("/") + "/Dockerfile"),
+                          "secrets": ",".join(n for n in (svc.get("build_secrets") or []) if re.fullmatch(r"[A-Z][A-Z0-9_]{0,63}", str(n)))})
           for b in bad:
               print(f"::error::'{b}' is not an image name without a tag (e.g. ghcr.io/you/app or you/app on Docker Hub)", file=sys.stderr)
           if bad or not out:
@@ -133,14 +137,45 @@ jobs:
           registry: ${{ matrix.registry == 'docker.io' && '' || matrix.registry }}
           username: ${{ secrets.registry-username }}
           password: ${{ secrets.registry-password }}
+      - name: Build secrets
+        id: secrets
+        if: matrix.secrets != ''
+        env:
+          NAMES: ${{ matrix.secrets }}
+          ALL: ${{ toJSON(secrets) }}
+        run: |
+          set -euo pipefail
+          # each named secret into its own file, handed to the build as a secret mount and deleted after it
+          dir="$RUNNER_TEMP/build-secrets-${{ matrix.service }}"; mkdir -m 700 -p "$dir"
+          python3 - "$dir" <<'PY'
+          import json, os, sys
+          have = {k.upper(): v for k, v in json.loads(os.environ["ALL"]).items()}
+          files, missing = [], []
+          for n in os.environ["NAMES"].split(","):
+              if not have.get(n):
+                  missing.append(n); continue
+              p = os.path.join(sys.argv[1], n)
+              with open(p, "w") as f:
+                  f.write(have[n])
+              files.append(f"{n}={p}")
+          if missing:
+              print(f"::error::build secrets not available: {', '.join(missing)}. Add each as a repository secret (Settings → Secrets and "
+                    "variables → Actions), and pass them with `secrets: inherit` in .github/workflows/shiplet.yml")
+              sys.exit(1)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as o:
+              o.write("files<<EOF\n" + "\n".join(files) + "\nEOF\n")
+          PY
       - uses: docker/build-push-action@v6
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.dockerfile }}
+          secret-files: ${{ steps.secrets.outputs.files }}
           push: true
           tags: ${{ matrix.image }}:${{ needs.services.outputs.tag }}
           cache-from: type=gha,scope=${{ matrix.service }}
           cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+      - if: always() && matrix.secrets != ''
+        run: rm -rf "$RUNNER_TEMP/build-secrets-${{ matrix.service }}"
 
   deploy:
     needs: [plan, services, build]
