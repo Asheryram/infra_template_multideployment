@@ -161,6 +161,10 @@ CMD ["node", "server.js"]`}</pre>
         <p>Previews sit behind Shiplet sign-in: everyone in the organization, or only chosen groups. For people outside it, create an
           expiring <b>share link</b>; for scripts and test runners, an <b>access token</b> sent as the <code>X-Preview-Token</code>
           header. Both under project → Access, and both can be withdrawn at any time.</p>
+        <p>Whether an environment asks for sign-in at all comes from <code>infra.yml</code> (<code>environments.preview.auth</code>, per
+          service too). Admins have the last word on previews: <b>Previews always need sign-in</b> keeps it on whatever a pull
+          request&apos;s <code>infra.yml</code> says (from each preview&apos;s next deploy), and <b>Open a preview to everyone</b> removes
+          sign-in from one pull request&apos;s preview for 1 hour to 7 days. It closes by itself; never production.</p>
       </section>
 
       <section id="agents"><h2>Coding agents</h2>
