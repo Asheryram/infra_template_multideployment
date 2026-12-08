@@ -15,6 +15,8 @@ services:
     databases: []                   # a Postgres database per environment, e.g.:
     #  - inject_as: DATABASE_URL
     #    auto_create: [preview]     # every pull request gets its own, from your preview data
+    # A preview's database takes 5 connections at once (develop 10, staging 20): keep your app's pool below that
+    # (Prisma: ?connection_limit=3 on the URL; node-postgres: max: 3).
 
 # migrate:                          # run before each rollout (needs a database above)
 #   service: app

@@ -6,6 +6,7 @@ import { audit, q } from "@/lib/db";
 import { json } from "@/lib/http";
 import { verifyRepoToken } from "@/lib/oidc";
 import { checkRequest, type DeployRequest } from "@/lib/rules";
+import { cpUrl } from "@/lib/starter";
 import { projectForRepo, pullToken } from "@/lib/repo-project";
 
 export const dynamic = "force-dynamic";
@@ -43,5 +44,8 @@ export async function POST(req: Request) {
     [p.id, p.server_id, body.action, body.env, body.tag ?? "", branch, body.commit || who.sha, body.action === "deploy" ? body.bundle : null,
      `repo:${who.repository}`, body.action === "deploy" ? pullToken(body.pull_token) : null]);
   await audit(`repo:${who.repository}`, `deploy:${body.action}`, `${p.app}/${body.env} tag=${body.tag ?? ""} job=${job.id} actor=${who.actor}`, p.org_id);
-  return json(202, { job: job.id, project: p.id });
+  const [o] = await q<{ slug: string }>("SELECT slug FROM orgs WHERE id = $1", [p.org_id]);
+  // where people (and agents with a dashboard login) read this environment's app output; goes on the PR comment
+  const logs = o ? `${cpUrl()}/o/${o.slug}/projects/${p.id}/logs?env=${encodeURIComponent(body.env)}` : "";
+  return json(202, { job: job.id, project: p.id, logs });
 }

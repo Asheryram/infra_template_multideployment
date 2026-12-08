@@ -14,11 +14,12 @@ const Hidden = ({ v }: { v: Record<string, string> }) => <>{Object.entries(v).ma
 
 type Db = { id: string; name: string; created: boolean; exists: boolean; wiped: boolean; size: string; origin?: string; origin_at?: string; frozen?: string };
 
-/** "from the preview data, 2 d ago" — where a database's data came from, as the server recorded it. */
+/** "started from the preview data, 2 d ago": where a database's data came from when it was made, as the server recorded
+ *  it. Not what's in it now: the app writes to it from then on. */
 function originLabel(d: Db) {
   if (!d.origin) return null;
-  const what = d.origin === "preview-data" ? "from the preview data" : d.origin === "empty" ? "created empty"
-    : d.origin.startsWith("env:") ? `copy of ${d.origin.slice(4)}` : d.origin;
+  const what = d.origin === "preview-data" ? "started from the preview data" : d.origin === "empty" ? "started as a new, empty database"
+    : d.origin.startsWith("env:") ? `started as a copy of ${d.origin.slice(4)}` : `started from ${d.origin}`;
   return d.origin_at ? `${what}, ${ago(d.origin_at)}` : what;
 }
 

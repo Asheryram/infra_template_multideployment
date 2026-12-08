@@ -88,6 +88,7 @@ jobs:
           [[ $code == 202 ]] || failed "The control plane rejected the request (HTTP $code)." "$(cat resp.json)"
           rm -f req.json                          # it held the pull token
           job=$(jq -r .job resp.json); echo "job $job queued"
+          echo "logs=$(jq -r '.logs // empty' resp.json)" >> "$GITHUB_OUTPUT"
           for _ in $(seq 1 180); do
             sleep 5
             curl -fsS -o status.json "$CP/api/v1/jobs/$job" -H "Authorization: Bearer $(token)" || continue
@@ -115,6 +116,7 @@ jobs:
           APP: ${{ steps.send.outputs.app }}
           URL: ${{ steps.send.outputs.url }}
           URLS: ${{ steps.send.outputs.urls }}
+          LOGS: ${{ steps.send.outputs.logs }}
           TAG: ${{ inputs.tag }}
           STATUS: ${{ steps.send.outputs.status || 'failed' }}
           CHECK: ${{ steps.send.outputs.check }}
@@ -122,7 +124,7 @@ jobs:
         with:
           script: |
             const fs = require('fs');
-            const { ACTION, APP, URL, URLS, TAG, STATUS, RUN_URL, CHECK } = process.env;
+            const { ACTION, APP, URL, URLS, LOGS, TAG, STATUS, RUN_URL, CHECK } = process.env;
             const rows = (URLS || URL).split(/\s+/).filter(Boolean)
               .map(p => p.includes('=') ? p.split('=') : ['app', p])
               .map(([svc, u]) => `| ${svc} | ${u.replace(/^[a-z-]+=/, '')} |`);
@@ -138,13 +140,13 @@ jobs:
               body = [marker, `### ${ACTION === 'destroy' ? 'Preview removal failed' : 'Preview failed'}: \`${APP}\``, '', `**${reason}**`, '',
                 missing ? `- Missing variables (set them in the console or \`.infradeploy/env/\`): \`${missing.trim()}\`` : null,
                 pending ? `- Databases not created yet: \`${pending.trim()}\` (add \`auto_create: [preview]\` or create them in the console)` : null,
-                `- Image tag: \`${TAG}\` · [workflow run](${RUN_URL})`, '',
+                `- Image tag: \`${TAG}\` · [workflow run](${RUN_URL})${LOGS ? ` · [app logs](${LOGS})` : ''}`, '',
                 rest.length ? '<details open><summary>Server output (last 40 lines, secrets redacted)</summary>\n\n```\n' + rest.join('\n') + '\n```\n</details>' : null,
                 '', '_This comment is updated on every push._'].filter(l => l !== null).join('\n');
             } else body = ACTION === 'destroy'
               ? `${marker}\n### Preview removed: \`${APP}\`\n_The environment, its database and its PR-only variables were deleted._`
               : [marker, `### Preview ready: \`${APP}\``, '| | |', '|---|---|', ...rows,
-                 `| Image tag | \`${TAG}\` |`, CHECK ? `| Post-deploy check | ${CHECK === 'passed' ? 'passed' : '**failed**'} |` : '', '',
+                 `| Image tag | \`${TAG}\` |`, LOGS ? `| Logs | [app output](${LOGS}) |` : '', CHECK ? `| Post-deploy check | ${CHECK === 'passed' ? 'passed' : '**failed**'} |` : '', '',
                  CHECK === 'failed' && fs.existsSync('check.txt')
                    ? '\n<details open><summary>Check output (last 40 lines, secrets redacted)</summary>\n\n```\n' + fs.readFileSync('check.txt', 'utf8') + '\n```\n</details>\n' : '',
                  '_Updated on every push. Removed automatically when the PR closes._']

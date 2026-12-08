@@ -41,6 +41,11 @@ export default async function ProjectPage({ params, searchParams }: {
   const isAdmin = atLeast(org.role, "admin"), canEdit = atLeast(org.role, "maintainer");
   const [envs, vars] = await Promise.all([liveEnvs(p.id), listVars(p.id)]);
   const envNames = envs.map((e) => e.env), previews = envNames.filter((e) => e.startsWith("pr-"));
+  // the project's services, from the addresses its last deploys reported ("api=https://… web=https://…")
+  const services = [...new Set((await q<{ urls: string }>(
+    `SELECT urls FROM jobs WHERE project_id = $1 AND status = 'succeeded' AND action IN ('deploy', 'redeploy') AND urls <> ''
+      ORDER BY finished_at DESC LIMIT 5`, [p.id])).flatMap((j) => j.urls.split(/\s+/).map((w) => w.split("=")[0]))
+    .filter((s) => /^[a-z0-9]([a-z0-9-]{0,28}[a-z0-9])?$/.test(s)))].sort();
 
   return (
     <>
@@ -69,7 +74,7 @@ export default async function ProjectPage({ params, searchParams }: {
           </List>
         </Card>)}
 
-      {tab === "variables" && <VariablesTab org={org} p={p} vars={vars} canEdit={canEdit} isAdmin={isAdmin} previews={previews} />}
+      {tab === "variables" && <VariablesTab org={org} p={p} vars={vars} canEdit={canEdit} isAdmin={isAdmin} previews={previews} services={services} />}
       {tab === "databases" && <DatabasesTab org={org} p={p} envs={envs} envNames={envNames} canEdit={canEdit} isAdmin={isAdmin} />}
       {tab === "access" && <AccessTab org={org} p={p} envs={envs} previews={previews} isAdmin={isAdmin} />}
       {tab === "activity" && <ActivityTab org={org} p={p} />}
@@ -98,7 +103,7 @@ export default async function ProjectPage({ params, searchParams }: {
 type P = Awaited<ReturnType<typeof projectIn>>;
 type O = Awaited<ReturnType<typeof orgFor>>;
 
-async function VariablesTab({ org, p, vars, canEdit, isAdmin, previews }: { org: O; p: P; vars: Awaited<ReturnType<typeof listVars>>; canEdit: boolean; isAdmin: boolean; previews: string[] }) {
+async function VariablesTab({ org, p, vars, canEdit, isAdmin, previews, services }: { org: O; p: P; vars: Awaited<ReturnType<typeof listVars>>; canEdit: boolean; isAdmin: boolean; previews: string[]; services: string[] }) {
   const stale = vars.filter((v) => v.secret && v.key_id !== p.enc_key_id);
   const pending = p.vars_version > p.vars_applied;
   const scopes = [...new Set(vars.map((v) => v.scope))];
@@ -120,10 +125,10 @@ async function VariablesTab({ org, p, vars, canEdit, isAdmin, previews }: { org:
       </Card>))}
     {canEdit ? (
       <Card><AddPanel label="Add or change a variable" open={vars.length === 0}>
-        <VariableForm org={org.slug} project={p.id} pubkey={p.enc_pubkey} keyId={p.enc_key_id} isAdmin={isAdmin} services={[]} previews={previews} />
+        <VariableForm org={org.slug} project={p.id} pubkey={p.enc_pubkey} keyId={p.enc_key_id} isAdmin={isAdmin} services={services} previews={previews} />
       </AddPanel>
       <AddPanel label="Paste several at once">
-        <PasteVariables org={org.slug} project={p.id} pubkey={p.enc_pubkey} keyId={p.enc_key_id} isAdmin={isAdmin} previews={previews} />
+        <PasteVariables org={org.slug} project={p.id} pubkey={p.enc_pubkey} keyId={p.enc_key_id} isAdmin={isAdmin} previews={previews} services={services} />
       </AddPanel>
         <p className="row-sub">Order, lowest first: the repo&apos;s <code>.infradeploy/env/</code>, All environments, the environment&apos;s own value,
           then one pull request&apos;s own value. Previews don&apos;t get All-environments values, so production secrets never reach code from a pull request.

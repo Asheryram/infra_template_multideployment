@@ -100,11 +100,12 @@ export function VariableForm({ org, project, pubkey, keyId, isAdmin, services, p
 
 /** Several variables at once: the lines of a .env file. Nothing is sent until "Save": the secrets among them are
  *  encrypted here first, like one at a time, and all of them are saved together or none. */
-export function PasteVariables({ org, project, pubkey, keyId, isAdmin, previews = [] }: Omit<Props, "services">) {
+export function PasteVariables({ org, project, pubkey, keyId, isAdmin, previews = [], services = [] }: Omit<Props, "services"> & { services?: string[] }) {
   const [r, action, pending] = useActionState(saveVariables, null);
   const [text, setText] = useState("");
   const [target, setTarget] = useState("preview");
   const [pr, setPr] = useState("");
+  const [service, setService] = useState("");
   const [flip, setFlip] = useState<Record<string, boolean>>({});   // the person's own choice of secret or not, by name
   const [busy, setBusy] = useState(false);
   const [local, setLocal] = useState<string | null>(null);
@@ -121,6 +122,7 @@ export function PasteVariables({ org, project, pubkey, keyId, isAdmin, previews 
       if (!/^[1-9][0-9]{0,6}$/.test(n)) return setLocal("Enter the pull request number, e.g. 12.");
       env = `pr-${n}`;
     }
+    if (service) env += `.${service}`;
     if (parsed.problems.length || !vars.length) return;
     const items = [];
     if (vars.some((v) => v.secret) && (!pubkey || !keyId)) return setLocal("The server hasn't published its encryption key yet. Update its agent, then reload.");
@@ -154,6 +156,9 @@ export function PasteVariables({ org, project, pubkey, keyId, isAdmin, previews 
             <option value="pr">Another pull request…</option>
           </optgroup></select></label>
         {target === "pr" && <label>Pull request number<input value={pr} onChange={(e) => setPr(e.target.value)} inputMode="numeric" placeholder="12" /></label>}
+        {services.length > 1 && (
+          <label>Service<select value={service} onChange={(e) => setService(e.target.value)}><option value="">all services</option>
+            {services.map((s) => <option key={s} value={s}>{s}</option>)}</select></label>)}
       </div>
       {vars.length > 0 && (
         <ul className="paste-list">
