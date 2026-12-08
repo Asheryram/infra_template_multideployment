@@ -24,12 +24,13 @@ export const roleForScope = (scope: string): Role => (["prod", "common"].include
 
 export type Project = { id: string; app: string; repo: string; prod_branch: string; staging_branch: string; develop_branch: string; previews: boolean;
   registry_host: string | null; registry_user: string | null; server_id: string; server: string;
-  enc_pubkey: string | null; enc_key_id: string | null; vars_version: number; vars_applied: number; auto_create: string; preview_access: string; preview_members: string };
+  enc_pubkey: string | null; enc_key_id: string | null; vars_version: number; vars_applied: number; auto_create: string; preview_access: string; preview_members: string;
+  preview_auth_locked: boolean; preview_public: Record<string, string> };
 
 export async function projectIn(org: Org, projectId: string): Promise<Project> {
   if (!/^[0-9a-f-]{36}$/.test(projectId)) throw new Denied(404, "no such project");
   const [p] = await q<Project>(
-    `SELECT p.id, p.app, p.repo, p.prod_branch, p.staging_branch, p.develop_branch, p.previews, p.registry_host, p.registry_user, p.server_id, s.name AS server, s.enc_pubkey, s.enc_key_id, p.vars_version, p.vars_applied, p.auto_create, p.preview_access, p.preview_members
+    `SELECT p.id, p.app, p.repo, p.prod_branch, p.staging_branch, p.develop_branch, p.previews, p.registry_host, p.registry_user, p.server_id, s.name AS server, s.enc_pubkey, s.enc_key_id, p.vars_version, p.vars_applied, p.auto_create, p.preview_access, p.preview_members, p.preview_auth_locked, p.preview_public
        FROM projects p JOIN servers s ON s.id = p.server_id WHERE p.id = $1 AND p.org_id = $2`, [projectId, org.id]);
   if (!p) throw new Denied(404, "no such project");
   return p;

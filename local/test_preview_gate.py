@@ -101,6 +101,31 @@ class GateTest(unittest.TestCase):
             self.assertEqual((st, h["Location"]), (302, f"https://{HOST}/"), rd)
 
 
+class PublicPreviews(GateTest):
+    """An admin opened a preview to everyone until a time: no sign-in until then, and only for that preview."""
+    def test_open_until_a_time(self):
+        from datetime import datetime, timedelta, timezone
+        soon = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+        past = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
+        agent.DEPLOY_ROOT = self.root
+        try:
+            agent.write_public("shop", {"pr-7": soon, "prod": soon})       # prod is never opened
+            self.assertEqual(self.ask("/")[0], 200)
+            self.assertEqual(self.ask("/", host="shop.apps.example.com")[0], 302)
+            self.assertFalse(os.path.exists(os.path.join(self.root, "shop", "prod", agent.PUBLIC_FILE)))
+            self.assertEqual(self.ask("/", host="blog-pr-1.apps.example.com")[0], 302)   # other previews stay closed
+            agent.write_public("shop", {"pr-7": past})                     # expired: closed again
+            self.assertEqual(self.ask("/")[0], 302)
+            agent.write_public("shop", {"pr-7": soon})
+            with open(os.path.join(self.root, "shop", "pr-7", agent.PUBLIC_FILE), "w") as f:
+                f.write(str(int(time.time()) - 5))                         # the gate checks the time itself
+            self.assertEqual(self.ask("/")[0], 302)
+            agent.write_public("shop", {})                                 # closed now: marker gone
+            self.assertFalse(os.path.exists(os.path.join(self.root, "shop", "pr-7", agent.PUBLIC_FILE)))
+        finally:
+            agent.write_public("shop", {})
+
+
 class AgentTokens(GateTest):
     def test_tokens(self):
         any_preview, only_pr7 = agent_token(), agent_token(env="pr-7", jti="22222222-2222-4222-8222-222222222222")

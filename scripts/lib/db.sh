@@ -167,6 +167,14 @@ db_auto_wanted() { [[ $2 != prod && ,$1, == *,"$2",* ]]; }
 
 # app_preview_access <app>: "members" when the dashboard chose sign-in through the control plane for this app's previews
 # ($STATE_DIR/access/<app>.env, PREVIEW_ACCESS=members), else empty (the server's own PREVIEW_AUTH_MODE applies).
+# app_preview_locked <app>: "true" when the dashboard says previews always need sign-in, whatever infra.yml says
+# (a pull request deploys its own infra.yml before review, so it could otherwise open its own preview).
+app_preview_locked() {
+  local f="${STATE_DIR:-/var/lib/infra}/access/$1.env" v=""
+  [[ -f $f ]] && v=$(sed -n 's/^PREVIEW_AUTH_LOCKED=//p' "$f" | tail -n1 | tr -d "\"' ")
+  [[ $v == true ]] && echo true || echo false
+}
+
 app_preview_access() {
   local f="${STATE_DIR:-/var/lib/infra}/access/$1.env" v=""
   [[ -f $f ]] && v=$(sed -n 's/^PREVIEW_ACCESS=//p' "$f" | tail -n1 | tr -d "\"' ")

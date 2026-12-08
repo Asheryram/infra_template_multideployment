@@ -7,7 +7,7 @@ import { CAN, Denied, addMemberByLogin, atLeast, createInvite, orgFor, removeMem
 import { deleteVar, liveEnvs, projectIn, setMany, setPlain, setRegistry, setSecret, type ManyItem } from "@/lib/vars";
 import { createAgentToken, createGroup, createGuestLink, deleteGroup, revokeAgentToken, revokeGuestLink, setGroupMember,
   setPreviewMembers } from "@/lib/access";
-import { dbAction, rebuildPreviewData, setAutoCreate, setPreviewData, type PreviewSource } from "@/lib/databases";
+import { dbAction, rebuildPreviewData, setAutoCreate, setPreviewData, type PreviewSource, setPreviewAuthLocked, setPreviewPublic } from "@/lib/databases";
 import { NAME, REPO, checkTracking } from "@/lib/rules";
 import { requestLogs } from "@/lib/logs";
 import { newToken, sha256 } from "@/lib/secrets";
@@ -339,6 +339,32 @@ export async function savePreviewAccess(_: Result, f: FormData): Promise<Result>
     await setPreviewMembers(o, p, u.login, mode, f.getAll("group").map(String));
     revalidatePath(`/o/${o.slug}/projects/${p.id}`);
     return { ok: true, message: "Saved. People get or lose access at their next sign-in (within an hour)." };
+  });
+}
+
+/** Previews always need sign-in, whatever infra.yml says (admins). */
+export async function savePreviewLock(_: Result, f: FormData): Promise<Result> {
+  const u = await me();
+  return guarded(async () => {
+    const { o, p } = await projectFor(u, f);
+    const locked = f.get("locked") === "on";
+    await setPreviewAuthLocked(o, p, u.login, locked);
+    revalidatePath(`/o/${o.slug}/projects/${p.id}`);
+    return { ok: true, message: locked ? "Saved. Each preview keeps sign-in on from its next deploy, whatever its infra.yml says."
+      : "Saved. Previews follow their infra.yml again from their next deploy." };
+  });
+}
+
+/** One preview open to anyone until a time, or closed again (admins). */
+export async function savePreviewPublic(_: Result, f: FormData): Promise<Result> {
+  const u = await me();
+  return guarded(async () => {
+    const { o, p } = await projectFor(u, f);
+    const env = field(f, "env"), hours = Number(field(f, "hours") || 0);
+    await setPreviewPublic(o, p, u.login, env, hours);
+    revalidatePath(`/o/${o.slug}/projects/${p.id}`);
+    return { ok: true, message: hours ? `${env} is open to anyone with its address for ${hours < 24 ? `${hours} hour` : `${hours / 24} day${hours > 24 ? "s" : ""}`}, then closes by itself.`
+      : `${env} needs sign-in again.` };
   });
 }
 

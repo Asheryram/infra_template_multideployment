@@ -10,7 +10,7 @@ import { logsRole } from "@/lib/logs";
 import { CopyBlock, DeleteVariable, Destroy, PasteVariables, RegistryForm, Redeploy, RemoveProject, VariableForm } from "./forms";
 import { AGENTS_MD, INFRA_YML, WORKFLOW_YML, cpUrl, fill } from "@/lib/starter";
 import { AutoCreate, EnvDatabases, PreviewDataForm, Rebuild } from "./db-forms";
-import { AgentTokens, GuestLinks, MembersAccess } from "../../access-forms";
+import { AgentTokens, GuestLinks, MembersAccess, PublicPreviews, SignInLock } from "../../access-forms";
 import { EditTracking } from "../../forms";
 import { AddPanel, Badge, Card, List, OpenLink, Row, StatusBadge, Tabs, ago, what, who } from "../../../../ui";
 
@@ -229,6 +229,14 @@ async function AccessTab({ org, p, envs, previews, isAdmin }: { org: O; p: P; en
     <Card title="Guests: share links">
       <p className="row-sub">For people outside {org.name}. Anyone with the link gets in until it expires or you withdraw it.</p>
         <GuestLinks org={org.slug} project={p.id} envs={previews} links={guests} />
+      </Card>
+      <Card title="Sign-in rule">
+        <SignInLock org={org.slug} project={p.id} locked={p.preview_auth_locked} />
+      </Card>
+      <Card title="Open a preview to everyone">
+        <p className="row-sub">No sign-in at all, for anyone with the address, until the time you choose (at most 7 days). For a demo or a
+          client review; for one person, a share link is safer. Never production.</p>
+        <PublicPreviews org={org.slug} project={p.id} previews={previews} open={p.preview_public} />
       </Card>
       <Card title="Agents: access tokens">
         <p className="row-sub">For coding agents and test runners: sent as the <code>X-Preview-Token</code> header, never passed to the app. Revoked within a minute.</p>

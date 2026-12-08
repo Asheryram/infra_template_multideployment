@@ -163,6 +163,7 @@ stack_cpus=0
 
 # who may open this app's previews, as chosen in the dashboard (empty: the server's PREVIEW_AUTH_MODE)
 PREVIEW_ACCESS=$(app_preview_access "$APP")
+PREVIEW_LOCKED=$(app_preview_locked "$APP")
 for svc in "${SERVICES[@]}"; do
   S=${svc^^}; S=${S//-/_}
 
@@ -223,6 +224,10 @@ for svc in "${SERVICES[@]}"; do
   if [[ -n ${!auth_var:-} ]]; then auth=${!auth_var}; fi
   svc_auth_var="ENV_${CLASS_VAR}_${S}_AUTH"
   if [[ -n ${!svc_auth_var:-} ]]; then auth=${!svc_auth_var}; fi
+  if [[ $PREVIEW == true && $PREVIEW_LOCKED == true && $auth != true ]]; then
+    log "service '$svc': infra.yml turns sign-in off for previews, but the project requires it (dashboard → Access): kept on"
+    auth=true
+  fi
   if [[ $PREVIEW_AUTH_ENABLED == true && $auth == true ]]; then
     if [[ $PREVIEW_ACCESS == members ]]; then
       mw+=",preview-gate@file,preview-gate-strip@file"        # members, guests, agent tokens (through the control plane)

@@ -31,7 +31,8 @@ export async function claimJob(serverId: string) {
     await c.query("BEGIN");
     const r = await c.query(
       `SELECT j.id, j.project_id, j.action, j.env, j.tag, j.branch, j.commit_sha, j.bundle, j.params, j.requested_by, j.pull_token, p.app, p.repo,
-              json_build_object('auto_create', string_to_array(NULLIF(p.auto_create, ''), ','), 'preview_access', p.preview_access) AS settings
+              json_build_object('auto_create', string_to_array(NULLIF(p.auto_create, ''), ','), 'preview_access', p.preview_access,
+                                'auth_locked', p.preview_auth_locked, 'public', p.preview_public) AS settings
          FROM jobs j JOIN projects p ON p.id = j.project_id
         WHERE j.server_id = $1 AND j.status = 'queued'
         ORDER BY j.created_at LIMIT 1 FOR UPDATE OF j SKIP LOCKED`, [serverId]);

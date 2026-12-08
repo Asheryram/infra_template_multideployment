@@ -15,7 +15,7 @@ each secret in the browser to that key, so only this server can read it; the con
 """
 import base64, io, json, os, re, shutil, subprocess, sys, tarfile, tempfile, threading, time, urllib.error, urllib.request
 
-VERSION = "0.5.1"
+VERSION = "0.5.2"
 CP = os.environ.get("INFRA_CONTROL_PLANE", "").rstrip("/")
 KEY_FILE = os.environ.get("INFRA_AGENT_KEY_FILE", "/etc/infra/agent.key")
 CLI = os.environ.get("INFRA_CLI", "/opt/infra/bin/infra")
@@ -448,13 +448,14 @@ def db_command(job, enc):
             shutil.rmtree(work, ignore_errors=True)        # a refused request leaves nothing behind
             raise
     if op == "settings":
-        apply_settings(app, p.get("auto_create") or [], p.get("preview_access"))
+        apply_settings(app, p.get("auto_create") or [], p.get("preview_access"), p.get("auth_locked"), p.get("public"))
         return [], []
     raise ValueError("unknown database operation")
 
 
-def apply_settings(app, auto_create, access):
-    """The project's server-side settings (auto-created databases, who may open previews), written where deploy.sh reads them."""
+def apply_settings(app, auto_create, access, auth_locked=False, public=None):
+    """The project's server-side settings (auto-created databases, who may open previews, whether previews must always
+    sign in, which previews are open to everyone until when), written where deploy.sh and the gate read them."""
     classes = [c for c in auto_create if c in ("preview", "develop", "staging")]
     d = os.path.join(STATE_DIR, "db-settings")
     os.makedirs(d, exist_ok=True)
@@ -467,8 +468,38 @@ def apply_settings(app, auto_create, access):
         os.makedirs(d, exist_ok=True)
         tmp = os.path.join(d, f"{app}.env.tmp")
         with open(tmp, "w") as fh:
-            fh.write(f"# Managed by the control plane: who may open previews.\nPREVIEW_ACCESS={access}\n")
+            fh.write(f"# Managed by the control plane: who may open previews.\nPREVIEW_ACCESS={access}\n"
+                     f"PREVIEW_AUTH_LOCKED={'true' if auth_locked is True else 'false'}\n")
         os.replace(tmp, os.path.join(d, f"{app}.env"))
+    write_public(app, public if isinstance(public, dict) else {})
+
+
+PUBLIC_FILE = ".public_until"
+
+
+def write_public(app, public):
+    """One marker per running preview that is open to everyone, holding the end time (seconds); the gate reads it on
+    every request, so the preview closes by itself. Only pr-<n> environments, only ones already deployed (their
+    folder exists); every other preview's marker is removed."""
+    from datetime import datetime
+    root = os.path.join(DEPLOY_ROOT, app)
+    try:
+        envs = [e for e in os.listdir(root) if re.fullmatch(r"pr-[1-9][0-9]{0,6}", e)]
+    except OSError:
+        return
+    for env in envs:
+        f = os.path.join(root, env, PUBLIC_FILE)
+        until = None
+        try:
+            until = datetime.fromisoformat(str(public.get(env, "")).replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            pass
+        if until and until > time.time():
+            with open(f + ".tmp", "w") as fh:
+                fh.write(f"{int(until)}\n")
+            os.replace(f + ".tmp", f)
+        elif os.path.exists(f):
+            os.remove(f)
 
 
 def db_status(app, env):
@@ -714,6 +745,13 @@ class Gate:
         if not target:
             return 403, {}
         app, env = target
+        if env.startswith("pr-"):                             # opened to everyone by an admin, until a time
+            try:
+                with open(os.path.join(self.root, app, env, PUBLIC_FILE)) as f:
+                    if int(f.read().strip()) > time.time():
+                        return 200, {"X-Forwarded-User": "public"}
+            except (OSError, ValueError):
+                pass
 
         def valid(token):
             for attempt in (False, True):            # one forced key refresh, in case the control plane rotated
@@ -921,7 +959,8 @@ def run(job, key, enc=None):
             raise _Done(result)
         if job["action"] in ("deploy", "redeploy") and "settings" in job:
             # every deploy carries the project's current settings, so a missed settings job can never leave a stale gate
-            apply_settings(job["app"], job["settings"].get("auto_create") or [], job["settings"].get("preview_access"))
+            st = job["settings"]
+            apply_settings(job["app"], st.get("auto_create") or [], st.get("preview_access"), st.get("auth_locked"), st.get("public"))
         argv, workdir = command_for(job)
         out, last = [], 0.0
         env = dict(os.environ, INFRA_ACTOR=f"control-plane:{job.get('repo', '')}")
@@ -938,6 +977,8 @@ def run(job, key, enc=None):
                 except Exception:
                     pass
         ok = p.wait(timeout=1800) == 0
+        if ok and job["action"] in ("deploy", "redeploy") and isinstance(job.get("settings"), dict):
+            write_public(job["app"], job["settings"].get("public") or {})       # a new preview's folder exists only now
         meta = read_meta(job["app"], job["env"]) if ok and job["action"] in ("deploy", "redeploy") else {}
         result = {"status": "succeeded" if ok else "failed", "output": "".join(out)[-20000:],
                   "url": meta.get("URL", ""), "urls": meta.get("URLS", "")}

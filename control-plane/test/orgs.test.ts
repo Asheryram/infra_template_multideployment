@@ -42,6 +42,7 @@ before(async () => {
   await c.query(sql("013_repo_lookup_pull_token.sql"));
   await c.query(sql("014_registry_login.sql"));
   await c.query(sql("015_logs.sql"));
+  await c.query(sql("016_preview_signin_overrides.sql"));
   await c.end();
   db = await import("../lib/db.ts");
   orgs = await import("../lib/orgs.ts");
@@ -355,6 +356,31 @@ test("logs: maintainers read previews, only admins production, only running envi
   assert.ok(await logs.requestLogs(a.org, a.p, "a", "prod"));
 });
 
+test("sign-in overrides: admins only; a preview opens for a fixed time, never production, and the server is told", { skip }, async () => {
+  const dbs = await import("../lib/databases");
+  const m = await projectWithServer("maintainer");
+  assert.equal(await code(dbs.setPreviewAuthLocked(m.org, m.p, "m", true)), 403);
+  assert.equal(await code(dbs.setPreviewPublic(m.org, m.p, "m", "pr-3", 24)), 403);
+  const a = await projectWithServer("admin");
+  await dbs.setPreviewAuthLocked(a.org, a.p, "a", true);
+  for (const [env, h] of [["prod", 24], ["staging", 24], ["pr-3", 5], ["pr-3", 10000]] as const)
+    assert.equal(await code(dbs.setPreviewPublic(a.org, a.p, "a", env, h)), 403);
+  await dbs.setPreviewPublic(a.org, a.p, "a", "pr-3", 24);
+  const [row] = await db.q<{ preview_auth_locked: boolean; preview_public: Record<string, string> }>(
+    "SELECT preview_auth_locked, preview_public FROM projects WHERE id = $1", [a.p.id]);
+  assert.equal(row.preview_auth_locked, true);
+  const until = new Date(row.preview_public["pr-3"]).getTime() - Date.now();
+  assert.ok(until > 23.9 * 3600_000 && until <= 24 * 3600_000);
+  const [job] = await db.q<{ params: { op: string; auth_locked: boolean; public: Record<string, string> } }>(
+    "SELECT params FROM jobs WHERE project_id = $1 AND action = 'db' ORDER BY created_at DESC LIMIT 1", [a.p.id]);
+  assert.equal(job.params.op, "settings");
+  assert.equal(job.params.auth_locked, true);
+  assert.ok(job.params.public["pr-3"]);
+  await dbs.setPreviewPublic(a.org, a.p, "a", "pr-3", 0);                     // closed again
+  const [after] = await db.q<{ preview_public: Record<string, string> }>("SELECT preview_public FROM projects WHERE id = $1", [a.p.id]);
+  assert.deepEqual(after.preview_public, {});
+});
+
 test("changes bump the version and queue exactly one delivery with the latest values", { skip }, async () => {
   const a = await projectWithServer("admin");
   await vars.setPlain(a.org, a.p, a.member, "a", "preview", "A", "1");
@@ -589,7 +615,7 @@ test("previews default to members; only admins change it, and the server is told
   await d.setPreviewAccess(a.org, a.p, "a", "members");
   const [j] = await db.q<{ params: Record<string, unknown> }>(
     "SELECT params FROM jobs WHERE project_id = $1 AND params->>'op' = 'settings' ORDER BY created_at DESC LIMIT 1", [a.p.id]);
-  assert.deepEqual(j.params, { op: "settings", env: "settings", auto_create: ["preview"], preview_access: "members" });
+  assert.deepEqual(j.params, { op: "settings", env: "settings", auto_create: ["preview"], preview_access: "members", auth_locked: false, public: {} });
 });
 
 test("passes are only issued for the hosts an environment really serves", { skip }, async () => {

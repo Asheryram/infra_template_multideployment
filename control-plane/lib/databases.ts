@@ -208,7 +208,33 @@ export async function setPreviewAccess(org: Org, p: Project, login: string, acce
 }
 
 async function pushSettings(org: Org, p: Project, login: string, detail: string) {
-  const [s] = await q<{ auto_create: string; preview_access: string }>("SELECT auto_create, preview_access FROM projects WHERE id = $1", [p.id]);
+  const [s] = await q<{ auto_create: string; preview_access: string; preview_auth_locked: boolean; preview_public: Record<string, string> }>(
+    "SELECT auto_create, preview_access, preview_auth_locked, preview_public FROM projects WHERE id = $1", [p.id]);
   return queue(org, p, login, { op: "settings", env: "settings", auto_create: s.auto_create.split(",").filter(Boolean),
-    preview_access: s.preview_access }, detail);
+    preview_access: s.preview_access, auth_locked: s.preview_auth_locked, public: s.preview_public }, detail);
+}
+
+/** Previews always need sign-in, whatever infra.yml says (admins). Takes effect at each preview's next deploy. */
+export async function setPreviewAuthLocked(org: Org, p: Project, login: string, locked: boolean) {
+  if (!atLeast(org.role, "admin")) throw new Denied(403, "this needs the admin role");
+  await q("UPDATE projects SET preview_auth_locked = $2 WHERE id = $1", [p.id, locked]);
+  return pushSettings(org, p, login, locked ? "previews always need sign-in" : "preview sign-in follows infra.yml");
+}
+
+export const PUBLIC_HOURS = [1, 24, 72, 168] as const;   // at most a week: a public preview always closes by itself
+
+/** Open one preview to anyone until a time, or close it again (hours = 0). Admins; previews only, never production. */
+export async function setPreviewPublic(org: Org, p: Project, login: string, env: string, hours: number) {
+  if (!atLeast(org.role, "admin")) throw new Denied(403, "opening a preview to everyone needs the admin role");
+  if (!/^pr-[1-9][0-9]{0,6}$/.test(env)) throw new Denied(403, "only a pull request's preview can be opened to everyone");
+  if (hours !== 0 && !(PUBLIC_HOURS as readonly number[]).includes(hours)) throw new Denied(403, "1 hour, 1 day, 3 days or 7 days");
+  const until = hours ? new Date(Date.now() + hours * 3600_000).toISOString() : null;
+  await q(`UPDATE projects SET preview_public = CASE WHEN $3::text IS NULL THEN preview_public - $2 ELSE preview_public || jsonb_build_object($2::text, $3::text) END
+            WHERE id = $1`, [p.id, env, until]);
+  // drop entries that have run out, so the list only shows what's open
+  await q(`UPDATE projects SET preview_public = COALESCE((SELECT jsonb_object_agg(k, v) FROM jsonb_each_text(preview_public) AS e(k, v)
+            WHERE v::timestamptz > now()), '{}'::jsonb) WHERE id = $1`, [p.id]);
+  await q("INSERT INTO audit (actor, action, detail, org_id) VALUES ($1, $2, $3, $4)",
+    [`user:${login}`, until ? "preview:public" : "preview:private", `${p.app} ${env}${until ? ` until ${until}` : ""}`, org.id]);
+  return pushSettings(org, p, login, until ? `${env} open to everyone until ${until}` : `${env} needs sign-in again`);
 }

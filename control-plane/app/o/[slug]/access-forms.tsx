@@ -1,6 +1,6 @@
 "use client";
 import { useActionState, useState } from "react";
-import { groupAction, guestAction, savePreviewAccess, tokenAction, type Result } from "./actions";
+import { groupAction, guestAction, savePreviewAccess, savePreviewLock, savePreviewPublic, tokenAction, type Result } from "./actions";
 import { AddPanel, Badge, List, Row, ago } from "../../ui";
 
 function Message({ r }: { r: Result }) {
@@ -129,6 +129,45 @@ export function AgentTokens({ org, project, envs, tokens, previewUrl }: {
     {r?.token && <div className="notice"><p>Give this to the agent. It isn&apos;t shown again; treat it like a password.</p>
       <pre>{r.token}</pre><p className="hint">Use it as a header:</p>
       <pre>{`curl -H "X-Preview-Token: <token>" ${previewUrl || "https://<preview address>"}`}</pre></div>}
+    <Message r={r} />
+  </>);
+}
+
+/** Admins have the last word: previews keep sign-in on even if a pull request's infra.yml turns it off. */
+export function SignInLock({ org, project, locked }: { org: string; project: string; locked: boolean }) {
+  const [r, action, pending] = useActionState(savePreviewLock, null);
+  return (<form action={action} className="stack">
+    <Hidden v={{ org, project }} />
+    <label className="check"><input type="checkbox" name="locked" defaultChecked={locked} />{" "}Previews always need sign-in</label>
+    <p className="hint">A pull request deploys its own <code>infra.yml</code> before anyone reviews it, so it could set <code>auth: false</code> and
+      open its own preview. With this on, previews keep sign-in whatever <code>infra.yml</code> says, including a service set
+      open on purpose (like an API the browser calls). Applies from each preview&apos;s next deploy.</p>
+    <button disabled={pending}>{pending ? "Saving…" : "Save"}</button>
+    <Message r={r} />
+  </form>);
+}
+
+/** Open one preview to anyone with its address, for a while; it closes by itself. */
+export function PublicPreviews({ org, project, previews, open }: { org: string; project: string; previews: string[]; open: Record<string, string> }) {
+  const [r, action, pending] = useActionState(savePreviewPublic, null);
+  const now = Date.now();
+  const live = Object.entries(open).filter(([, until]) => new Date(until).getTime() > now);
+  return (<>
+    {live.length > 0 && (
+      <List>
+        {live.map(([env, until]) => (
+          <Row key={env} title={env} badge={<Badge tone="busy">open to everyone</Badge>}
+            sub={`until ${new Date(until).toUTCString().replace(/:\d\d GMT$/, " UTC")}`}
+            right={<form action={action}><Hidden v={{ org, project, env, hours: "0" }} /><button className="small" disabled={pending}>Close now</button></form>} />))}
+      </List>)}
+    {previews.length > 0 ? (
+      <form action={action} className="row">
+        <Hidden v={{ org, project }} />
+        <label>Preview<select name="env">{previews.map((e) => <option key={e} value={e}>{e}</option>)}</select></label>
+        <label>For<select name="hours" defaultValue="24">
+          <option value="1">1 hour</option><option value="24">1 day</option><option value="72">3 days</option><option value="168">7 days</option></select></label>
+        <button disabled={pending}>{pending ? "Opening…" : "Open to everyone"}</button>
+      </form>) : <p className="empty">No preview is running.</p>}
     <Message r={r} />
   </>);
 }
