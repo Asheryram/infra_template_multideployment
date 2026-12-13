@@ -36,6 +36,8 @@ anyone else pushes branches here, point the preview environment's DATABASE_URL a
    Set `AUTH_GITHUB_ID`, `AUTH_GITHUB_SECRET`, `AUTH_SECRET`.
 4. Set `PUBLIC_URL` and `OIDC_AUDIENCE` to `https://<your-domain>` (the same value app repos use as the audience).
 5. Set `PLATFORM_ADMIN_GITHUB_IDS` to your GitHub **numeric** id (`https://api.github.com/users/<you>` → `id`).
+6. Optional: `AGENT_POLL_SECONDS` (2 to 60, default 10) is how long an idle agent waits between asks for a job. Lower
+   means jobs start sooner; higher means fewer function calls.
 
 ## Who can do what
 
