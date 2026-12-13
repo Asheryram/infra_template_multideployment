@@ -15,7 +15,7 @@ each secret in the browser to that key, so only this server can read it; the con
 """
 import base64, io, json, os, re, shutil, subprocess, sys, tarfile, tempfile, threading, time, urllib.error, urllib.request
 
-VERSION = "0.5.2"
+VERSION = "0.6.0"
 CP = os.environ.get("INFRA_CONTROL_PLANE", "").rstrip("/")
 KEY_FILE = os.environ.get("INFRA_AGENT_KEY_FILE", "/etc/infra/agent.key")
 CLI = os.environ.get("INFRA_CLI", "/opt/infra/bin/infra")
@@ -49,13 +49,23 @@ def log(msg):
     print(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), msg, flush=True)
 
 
-def call(method, path, body=None, key=None, timeout=60):
+def call(method, path, body=None, key=None, timeout=60, extra_headers=None, want_headers=False):
     req = urllib.request.Request(CP + path, method=method, data=None if body is None else json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json", "X-Agent-Version": VERSION,
-                                          **({"Authorization": f"Bearer {key}"} if key else {})})
+                                          **({"Authorization": f"Bearer {key}"} if key else {}), **(extra_headers or {})})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         raw = r.read()
-        return r.status, (json.loads(raw) if raw else None)
+        out = (r.status, (json.loads(raw) if raw else None))
+        return (*out, r.headers) if want_headers else out
+
+
+def poll_wait(headers):
+    """Seconds to wait after an empty poll. A control plane that answers short polls says so with Retry-After; one that
+    still holds the request (older control planes) sends none, and the agent asks again at once as before."""
+    try:
+        return min(max(int(headers.get("Retry-After", "0")), 0), 60)
+    except (TypeError, ValueError):
+        return 0
 
 
 def agent_key():
@@ -1101,10 +1111,15 @@ def main():
         try:
             if enc is None:
                 enc = setup_encryption(key)
-            status, r = call("POST", "/api/v1/agent/jobs/next", {}, key, timeout=70)
+            # Short poll: the control plane answers at once and says how long to wait when there is nothing to do.
+            # A held request is billed for its whole length on serverless hosts, so the agent waits here instead.
+            status, r, h = call("POST", "/api/v1/agent/jobs/next", {}, key, timeout=70,
+                                extra_headers={"X-Agent-Poll": "short"}, want_headers=True)
             backoff = 1
             if status == 200 and r and r.get("job"):
-                run(r["job"], key, enc)
+                run(r["job"], key, enc)                 # then ask again at once: more jobs may be queued
+            else:
+                time.sleep(poll_wait(h))
         except urllib.error.HTTPError as e:
             if e.code == 401:
                 sys.exit("the control plane no longer accepts this agent's key (server removed or re-enrolled)")

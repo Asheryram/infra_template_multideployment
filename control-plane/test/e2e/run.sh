@@ -12,7 +12,7 @@ export DATABASE_URL="$PG/cp_e2e"; P="psql $DATABASE_URL -tAq"
 (cd "$CPDIR" && node "$HERE/keys.mjs" init > "$E2E_DIR/jwks.json")
 sign() { (cd "$CPDIR" && node "$HERE/keys.mjs" sign "$1" "$2"); }
 (cd "$CPDIR" && OIDC_AUDIENCE=http://localhost:3100 OIDC_TEST_JWKS="$(cat "$E2E_DIR/jwks.json")" AUTH_SECRET=test \
-  NEXT_TELEMETRY_DISABLED=1 nohup npx next dev -p 3100 > "$E2E_DIR/next.log" 2>&1 &)
+  AGENT_POLL_SECONDS=2 NEXT_TELEMETRY_DISABLED=1 nohup npx next dev -p 3100 > "$E2E_DIR/next.log" 2>&1 &)
 for _ in $(seq 1 90); do curl -s -o /dev/null http://localhost:3100/ && break; sleep 1; done
 CP=http://localhost:3100; pass=0; fail=0; ok(){ echo "PASS $1"; pass=$((pass+1)); }; bad(){ echo "FAIL $1"; fail=$((fail+1)); }
 TOKEN="ie_$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"; TH=$(printf %s "$TOKEN" | sha256sum | cut -d' ' -f1)

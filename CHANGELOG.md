@@ -6,6 +6,12 @@ the `infra.yml` format. Anything that changes either is listed here. Breaking ch
 
 ## Unreleased
 
+### Changed
+- SaaS agent 0.6.0 short-polls the control plane instead of holding a request open for 25 s. On Vercel this cuts the
+  control plane's provisioned memory from one function running all day to a few seconds an hour. Jobs start within
+  `AGENT_POLL_SECONDS` (default 10 s) instead of about 1.5 s. Run `sudo infra-agent-update` on each server: agents
+  older than 0.6.0 keep the long poll and keep costing as before.
+
 ## v1.0.0 — 2026-12-06
 
 First versioned release. App repos pin the reusable workflows to `@v1`.

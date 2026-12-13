@@ -7,7 +7,7 @@ Branch `saas`. The self-hosted platform on `main` keeps working unchanged; SaaS 
 ```
  app repo (GitHub Actions)                 control plane (Vercel + Neon)               customer's server
  ─────────────────────────                 ─────────────────────────────               ─────────────────
- build image ──► POST /api/v1/deploy  ───► check repo + rules, queue job  ◄── long poll ── agent (one container)
+ build image ──► POST /api/v1/deploy  ───► check repo + rules, queue job  ◄── short poll ─ agent (one container)
    (GitHub OIDC token, no secret)          dashboard: servers, projects,      report ──►     │ runs the same
  poll GET /api/v1/jobs/:id ◄────────────── deploys, audit                                    ▼ infra CLI as today
  comment on the PR                                                                     Traefik, Postgres, apps
@@ -15,8 +15,11 @@ Branch `saas`. The self-hosted platform on `main` keeps working unchanged; SaaS 
 
 - **Control plane** (`control-plane/`, Next.js on Vercel, Neon Postgres): sign-in, servers, projects, the job
   queue, the audit log. It never holds a customer's code, data or secrets, and never connects *to* a server.
-- **Agent** (`agent/`, one image): enrolls once, then long-polls for its server's jobs over outbound HTTPS and runs
-  them with the existing `infra` CLI. The customer opens no port for us.
+- **Agent** (`agent/`, one image): enrolls once, then polls for its server's jobs over outbound HTTPS and runs
+  them with the existing `infra` CLI. The customer opens no port for us. From agent 0.6.0 the poll is short: the
+  control plane answers at once and, when there is nothing to do, tells the agent how long to wait (`Retry-After`,
+  `AGENT_POLL_SECONDS`, default 10). A held request is billed for its whole length on Vercel, so the old 25 s long
+  poll kept a function running all day; older agents still get the long poll until they are updated.
 - **Workflow** (`.github/workflows/deploy-saas.yml`): what app repos call instead of `deploy-webhook.yml`.
 
 ## Trust model
