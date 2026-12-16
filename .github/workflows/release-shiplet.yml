@@ -9,8 +9,8 @@ name: Release Shiplet workflows
 on:
   push:
     branches: [saas]
-    paths: [.github/shiplet-version]
-  workflow_dispatch:            # re-run a release whose tags failed to push (the version file still decides)
+    paths: [.github/shiplet-version, .github/workflows/release-shiplet.yml]   # an already-released version is skipped
+  workflow_dispatch:
 
 # The release commit changes workflow files (nested calls pinned to the version), and GitHub never lets the built-in
 # GITHUB_TOKEN push workflow changes. So the push uses RELEASE_TOKEN, a repository secret: a fine-grained token for
