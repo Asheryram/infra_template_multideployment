@@ -1,0 +1,58 @@
+# Releases Shiplet's reusable workflows when .github/shiplet-version changes on `saas`.
+#
+# To release: change the version in that file (1.0.0 → 1.0.1 for a fix, 1.1.0 for something new; a breaking change
+# is 2.0.0 and needs docs first) and merge it. This workflow checks it, then runs scripts/release-shiplet.sh: it
+# tags shiplet-v<version> (never moves) and moves shiplet-v<major> to it. App repos on @shiplet-v1 pick it up on
+# their next run. Pushes to `saas` that don't touch the version file release nothing.
+name: Release Shiplet workflows
+
+on:
+  push:
+    branches: [saas]
+    paths: [.github/shiplet-version]
+  workflow_dispatch:            # re-run a release whose tags failed to push (the version file still decides)
+
+permissions:
+  contents: write               # push the release tags; nothing else
+
+concurrency:
+  group: release-shiplet
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/saas'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0        # the script compares with earlier releases
+          fetch-tags: true
+      - name: Version
+        id: v
+        run: |
+          v=$(tr -d '[:space:]' < .github/shiplet-version)
+          [[ $v =~ ^[1-9][0-9]*\.[0-9]+\.[0-9]+$ ]] || { echo "::error::.github/shiplet-version must be like 1.2.0, not '$v'"; exit 1; }
+          if git rev-parse -q --verify "refs/tags/shiplet-v$v" >/dev/null; then
+            echo "shiplet-v$v is already released: nothing to do"; echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - name: Check
+        if: steps.v.outputs.skip != 'true'
+        run: |
+          pip install --quiet pyyaml
+          for f in .github/workflows/*.yml; do python3 -c 'import sys, yaml; yaml.safe_load(open(sys.argv[1]))' "$f"; done
+          bash local/test-manifest-parser.sh
+      - name: Release
+        if: steps.v.outputs.skip != 'true'
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          bash scripts/release-shiplet.sh "$VERSION" --push
+          {
+            echo "### Released shiplet-v$VERSION"
+            echo "App repos on \`@shiplet-v${VERSION%%.*}\` run it from their next run."
+          } >> "$GITHUB_STEP_SUMMARY"

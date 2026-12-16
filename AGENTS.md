@@ -57,7 +57,7 @@ sudo bash /opt/infra/local/verify-isolation.sh
   `docker exec -i` from fd 3, never stdin (see `local/test-db-loops.sh` for why).
 - Every shellcheck exception is a `# shellcheck disable=…` comment with the reason on the same line.
 - Shiplet's reusable workflows (`shiplet.yml`, `plan-saas.yml`, `deploy-saas.yml`) reach app repos only through a release
-  (`scripts/release-shiplet.sh`, see `control-plane/README.md`). Within `shiplet-v1`, keep every existing repo working:
+  (bump `.github/shiplet-version`; CI runs `scripts/release-shiplet.sh`, see `control-plane/README.md`). Within `shiplet-v1`, keep every existing repo working:
   new inputs optional, nothing removed or renamed, and the control plane keeps answering older workflows.
 - Docs change in the same PR as the behaviour: `README.md`, `app-kit/README.md`, the annotated
   `app-kit/.infradeploy/infra.yml`, `docs/runbook.md`.

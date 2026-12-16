@@ -8,7 +8,7 @@ the `infra.yml` format. Anything that changes either is listed here. Breaking ch
 
 ### Added
 - Shiplet workflows are released as `shiplet-v1` (moves to compatible releases) and `shiplet-v1.x.y` (never moves),
-  made with `scripts/release-shiplet.sh`. New repos use `@shiplet-v1`; repos on `@saas` keep working, with a warning.
+  released by CI when `.github/shiplet-version` changes (`release-shiplet.yml` → `scripts/release-shiplet.sh`). New repos use `@shiplet-v1`; repos on `@saas` keep working, with a warning.
   (`v1` stays the self-hosted release.)
 - `infra.yml`: `build: false` on a service: your own CI builds and pushes `<image>:sha-<12>`; the Shiplet run waits for
   it and refuses an image whose `org.opencontainers.image.revision` label names another commit.

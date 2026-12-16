@@ -67,7 +67,8 @@ working and its repos can't deploy.
 ## Releasing the workflows
 
 App repos run the workflows at a release tag, never at the `saas` branch: `shiplet-v1` moves to each compatible release,
-`shiplet-v1.2.0` never moves. Release with `scripts/release-shiplet.sh 1.2.0 --push` from a clean `saas`. A compatible
+`shiplet-v1.2.0` never moves. To release, change `.github/shiplet-version` (e.g. `1.0.0` → `1.0.1`) on `saas`: the `release-shiplet.yml` workflow
+checks it and runs `scripts/release-shiplet.sh <version> --push`. (The script also works by hand from a clean `saas`.) A compatible
 release keeps every existing repo working without edits: new inputs are optional, nothing is removed or renamed
 (inputs, outputs, permissions, infra.yml keys), and the control plane keeps answering older workflows. Anything else
 is `shiplet-v2`. Runs still calling `@saas` get a warning asking them to switch.
