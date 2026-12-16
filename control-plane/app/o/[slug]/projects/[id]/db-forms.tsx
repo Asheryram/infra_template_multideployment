@@ -2,7 +2,7 @@
 import { startTransition, useActionState, useState } from "react";
 import { upload } from "@vercel/blob/client";
 import { seal, sealFile } from "@/lib/client/seal";
-import { databaseAction, rebuildPreview, saveAutoCreate, savePreviewData, type Result } from "../../actions";
+import { approveCleaningSql, databaseAction, rebuildPreview, saveAutoCreate, savePreviewData, type Result } from "../../actions";
 import { ago } from "../../../../ui";
 
 function Message({ r }: { r: Result }) {
@@ -83,8 +83,10 @@ const SOURCES: { v: Source; label: string; hint: string }[] = [
 
 /** Where new previews' data comes from. Links and connection strings are sealed in the browser to the server's key; uploads
  *  are encrypted here, chunk by chunk, before they leave the device. */
-export function PreviewDataForm({ org, project, pubkey, keyId, dbIds, envs, isAdmin, current }: {
+export function PreviewDataForm({ org, project, pubkey, keyId, dbIds, envs, isAdmin, current, repoSql = [] }: {
   org: string; project: string; pubkey: string | null; keyId: string | null; dbIds: string[]; envs: string[]; isAdmin: boolean;
+  /** databases whose cleaning SQL comes from the repo (approved), with the file it comes from */
+  repoSql?: { db: string; file: string }[];
   current: { source: Source; from_env: string | null; scrub_sql: string; check_sql: string; no_scrub: boolean } | null;
 }) {
   const [r, action, pending] = useActionState(savePreviewData, null);
@@ -93,6 +95,8 @@ export function PreviewDataForm({ org, project, pubkey, keyId, dbIds, envs, isAd
   const [local, setLocal] = useState<string | null>(null);
   const sources = envs.filter((e) => !e.startsWith("pr-") && (e !== "prod" || isAdmin));
   const live = source === "env" || source === "url";
+  const [db, setDb] = useState(dbIds.length > 1 ? dbIds[0] : "");
+  const fromRepo = repoSql.find((x) => x.db === db) ?? (db === "" && repoSql.length === 1 ? repoSql[0] : null);
 
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -139,7 +143,7 @@ export function PreviewDataForm({ org, project, pubkey, keyId, dbIds, envs, isAd
     <form className="stack" onSubmit={submit}>
       <input type="hidden" name="org" value={org} /><input type="hidden" name="project" value={project} />
       <input type="hidden" name="source" value={source} />
-      {dbIds.length > 1 && <label>Database<select name="db">{dbIds.map((d) => <option key={d} value={d}>{d}</option>)}</select></label>}
+      {dbIds.length > 1 && <label>Database<select name="db" value={db} onChange={(e) => setDb(e.target.value)}>{dbIds.map((d) => <option key={d} value={d}>{d}</option>)}</select></label>}
       <fieldset className="choices"><legend>New previews start with</legend>
         {SOURCES.map((s) => (
           <label key={s.v} className={`choice${source === s.v ? " on" : ""}`}>
@@ -152,7 +156,9 @@ export function PreviewDataForm({ org, project, pubkey, keyId, dbIds, envs, isAd
       {source === "url" && <label>Connection string<input name="secret_value" type="password" placeholder="postgres://user:password@host/db" required autoComplete="off" /></label>}
       {source === "upload" && <label>Dump file (.dump, .sql, .gz)<input name="file" type="file" required /></label>}
       {(source === "link" || source === "url") && <p className="hint">Encrypted on this device for your server only; nobody can read it back here.</p>}
-      {source !== "empty" && (<>
+      {source !== "empty" && fromRepo && <p className="hint">Clean-up and check SQL come from <code>{fromRepo.file}</code> in the repo,
+        as approved below.</p>}
+      {source !== "empty" && !fromRepo && (<>
         <label>Clean-up SQL <span className="muted">(runs before previews can use the data)</span>
           <textarea name="scrub" rows={4} defaultValue={current?.scrub_sql} placeholder={"UPDATE users SET email = 'user' || id || '@example.test', password_hash = '';"} spellCheck={false} /></label>
         <label>Check SQL <span className="muted">(must return no rows, or the build is refused)</span>
@@ -164,6 +170,12 @@ export function PreviewDataForm({ org, project, pubkey, keyId, dbIds, envs, isAd
     {local && <p className="error" role="alert">{local}</p>}
     <Message r={r} />
   </>);
+}
+
+export function ApproveSql({ org, project, db, hash }: { org: string; project: string; db: string; hash: string }) {
+  const [r, action, pending] = useActionState(approveCleaningSql, null);
+  return (<><form action={action} className="inline"><Hidden v={{ org, project, db, hash }} />
+    <button className="small" disabled={pending}>{pending ? "Approving…" : "Approve this version"}</button></form><Message r={r} /></>);
 }
 
 export function Rebuild({ org, project, db }: { org: string; project: string; db: string }) {

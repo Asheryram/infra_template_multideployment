@@ -249,6 +249,13 @@ def validate(manifest):
             pw = db.get('password')
             if pw is not None and not re.match(r'^[A-Za-z0-9._~-]{8,128}$', str(pw)):
                 err(f"service {svc!r}: database 'password' must be 8-128 URL-safe characters [A-Za-z0-9._~-]")
+            # the SQL that cleans a copy of real data for previews, kept in the repo so changes are reviewed. Shiplet reads
+            # it only from the production branch, and uses a new version only once an admin approves it.
+            for key in ('scrub_file', 'check_file'):
+                f = db.get(key)
+                if f is not None and not (isinstance(f, str) and re.fullmatch(r'\.infradeploy/[A-Za-z0-9._/-]{1,200}\.sql', f)
+                                          and '..' not in f):
+                    err(f"service {svc!r}: database '{key}' must be a .sql file inside .infradeploy/ (got {f!r})")
             for cls in _auto_create(db):
                 if cls == 'prod':
                     err(f"service {svc!r}: database 'auto_create' cannot include prod — create prod databases "
@@ -279,6 +286,13 @@ def validate(manifest):
         bs = cfg.get('build_secrets', [])
         if not isinstance(bs, list) or len(bs) > 10 or not all(isinstance(n, str) and re.fullmatch(r'[A-Z][A-Z0-9_]{0,63}', n) for n in bs):
             err(f"service {svc!r}: 'build_secrets' must be a list of up to 10 secret names (CAPITALS, digits, _)")
+
+        # build: false — your own CI builds and pushes the image (tagged sha-<first 12 of the commit>); Shiplet waits for
+        # it and checks it was built from this commit instead of building it again
+        if 'build' in cfg and not isinstance(cfg['build'], bool):
+            err(f"service {svc!r}: 'build' must be true or false")
+        if cfg.get('build') is False and bs:
+            err(f"service {svc!r}: 'build_secrets' has no effect with build: false (your own CI builds this image)")
 
         for cls, val in (cfg.get('host', {}) or {}).items():
             if not HOST_RE.match(str(val)):

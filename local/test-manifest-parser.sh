@@ -26,6 +26,11 @@ reject "auto_create unknown"     $'name: t\nservices:\n  web:\n    image: x/y\n 
 reject "check without cmd"       $'name: t\nservices:\n  web:\n    image: x/y\ncheck:\n  service: web'
 reject "check unknown service"   $'name: t\nservices:\n  web:\n    image: x/y\ncheck:\n  service: nope\n  cmd: x'
 reject "check bad class"         $'name: t\nservices:\n  web:\n    image: x/y\ncheck:\n  cmd: x\n  on: [qa]'
+reject "build not a boolean"     $'name: t\nservices:\n  web:\n    image: x/y\n    build: "no"'
+reject "build false with secrets" $'name: t\nservices:\n  web:\n    image: x/y\n    build: false\n    build_secrets: [A_TOKEN]'
+reject "scrub file outside"      $'name: t\nservices:\n  web:\n    image: x/y\n    databases:\n      - inject_as: DATABASE_URL\n        scrub_file: ../secrets.sql'
+reject "scrub file escapes"      $'name: t\nservices:\n  web:\n    image: x/y\n    databases:\n      - inject_as: DATABASE_URL\n        scrub_file: .infradeploy/../x.sql'
+reject "check file not sql"      $'name: t\nservices:\n  web:\n    image: x/y\n    databases:\n      - inject_as: DATABASE_URL\n        check_file: .infradeploy/check.sh'
 reject "migrate unknown service" $'name: t\nservices:\n  web:\n    image: x/y\nmigrate:\n  service: nope\n  cmd: x'
 
 accept() { # description, yaml, expected line in the parsed output
@@ -39,6 +44,8 @@ accept "a colon inside a trailing comment on a mapping line" \
 accept "a hash inside quotes is not a comment" \
   $'name: t\nservices:\n  api:\n    image: x/y\n    required_env: ["A_KEY"]\n    health_path: "/h#x"' "API_HEALTH_PATH='/h#x'"
 
+accept "build false and repo cleaning SQL" \
+  $'name: t\nservices:\n  web:\n    image: x/y\n    build: false\n    databases:\n      - inject_as: DATABASE_URL\n        scrub_file: .infradeploy/seed/scrub.sql\n        check_file: .infradeploy/seed/check.sql' "WEB_IMAGE='x/y'"
 accept "check defaults to previews" \
   $'name: t\nservices:\n  web:\n    image: x/y\ncheck:\n  cmd: npm test' "CHECK_ON='preview'"
 accept "check with service and classes" \

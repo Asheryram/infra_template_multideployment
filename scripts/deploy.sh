@@ -332,7 +332,7 @@ done < <(grep -v '^HIDE|' <<<"$LINKS" || true)
 USES_PG=false
 ALL_DBS=()
 PENDING_DBS=()
-declare -A DB_NAMES  # svc -> space-separated "inject_as=url" pairs
+declare -A DB_NAMES  # svc -> space-separated "inject_as=url" and "<name>_POOL_SIZE=n" pairs
 
 declared=$(declared_dbs "$DEPLOY_DIR" "$APP" "$ENV_NAME") || die "failed to read databases from infra.yml"
 n_declared=$(grep -c . <<< "$declared" || true)
@@ -358,7 +358,7 @@ while IFS='|' read -r -u 3 id svc inject_as db_name fixed_pw auto_classes; do
     db_ensure "$db_name" "$db_name" "$(<"$STACK_DIR/.db_password_$db_name")" "" "$CLASS"
     USES_PG=true
   fi
-  DB_NAMES[$svc]+="${inject_as}=$(db_url_for "$STACK_DIR" "$db_name") "
+  DB_NAMES[$svc]+="${inject_as}=$(db_url_for "$STACK_DIR" "$db_name") ${inject_as%_URL}_POOL_SIZE=$(db_pool_size "$CLASS") "
   ALL_DBS+=("$db_name")
 done 3<<< "$declared"
 if (( ${#PENDING_DBS[@]} )); then

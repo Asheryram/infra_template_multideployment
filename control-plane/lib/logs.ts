@@ -44,3 +44,10 @@ export async function latestLogs(p: Project, env: string) {
       WHERE project_id = $1 AND action = 'logs' AND env = $2 ORDER BY created_at DESC LIMIT 1`, [p.id, env]);
   return j ?? null;
 }
+
+/** Deploys that failed in the last few days and kept what the app printed (lib/jobs.ts: FAILURE_LOGS_DAYS). */
+export async function failureLogs(projectId: string) {
+  return q<{ id: string; env: string; tag: string; finished_at: Date; app_logs_until: Date }>(
+    `SELECT id, env, tag, finished_at, app_logs_until FROM jobs
+      WHERE project_id = $1 AND app_logs IS NOT NULL AND app_logs_until > now() ORDER BY finished_at DESC LIMIT 20`, [projectId]);
+}

@@ -79,5 +79,35 @@ class Logs(unittest.TestCase):
         self.assertEqual(calls(), [])
 
 
+class FailedDeploy(unittest.TestCase):
+    """A failed deploy carries the app's output (secrets blanked); a successful one doesn't."""
+    def run_job(self, exit_code):
+        cli = os.path.join(TMP, "fake-infra")
+        with open(cli, "w") as f:
+            f.write(f"#!/bin/sh\necho deploying\nexit {exit_code}\n")
+        os.chmod(cli, stat.S_IRWXU)
+        sent, saved = [], (agent.CLI, agent.call, agent.command_for, agent.read_meta, agent.db_status)
+        agent.CLI, agent.call = cli, lambda method, path, body, key: sent.append(body)
+        agent.command_for = lambda job: (["deploy"], None)
+        agent.read_meta, agent.db_status = (lambda app, env: {}), (lambda app, env: None)
+        try:
+            agent.run({"id": "j1", "action": "deploy", "app": "shop", "env": "pr-7"}, key=None)
+        finally:
+            agent.CLI, agent.call, agent.command_for, agent.read_meta, agent.db_status = saved
+        calls()
+        return sent[-1]
+
+    def test_failed_deploy_keeps_app_output(self):
+        r = self.run_job(1)
+        self.assertEqual(r["status"], "failed")
+        self.assertIn("hello from infra-shop-pr-7-api-1", r["app_logs"])
+        self.assertNotIn("s3cr3t-jwt-value", r["app_logs"])
+
+    def test_successful_deploy_sends_none(self):
+        r = self.run_job(0)
+        self.assertEqual(r["status"], "succeeded")
+        self.assertNotIn("app_logs", r)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -31,9 +31,18 @@ jobs:
       deploy: ${{ steps.ask.outputs.deploy }}
       env: ${{ steps.ask.outputs.env }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: ${{ inputs.manifest-dir }}
+      - name: Shiplet version
+        env:
+          RELEASE: saas             # the release script writes the version here; `saas` means the moving branch
+        run: |
+          if [[ $RELEASE == saas ]]; then
+            echo "::warning::This repo runs Shiplet's workflow from the moving branch @saas, so any change there reaches your deploys at once. Use a release instead: in .github/workflows/shiplet.yml change @saas to @shiplet-v1."
+          else
+            echo "Shiplet workflow $RELEASE"
+          fi
       - id: ask
         env:
           CP: ${{ inputs.control-plane || vars.INFRA_CONTROL_PLANE }}
@@ -60,4 +69,54 @@ jobs:
             reason=$(jq -r .reason plan.json)
             echo "::notice::Not deploying: $reason (change this in the dashboard: project → Settings → What deploys)"
             echo "### Skipped: $reason" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "send_sql=$(jq -r '.send_sql // false' plan.json)" >> "$GITHUB_OUTPUT"
+      # Cleaning SQL named in infra.yml (databases[].scrub_file / check_file) goes to Shiplet from the production branch
+      # only. A changed file is not used until an admin approves it in the dashboard (project → Databases).
+      - name: Cleaning SQL
+        if: steps.ask.outputs.send_sql == 'true'
+        env:
+          CP: ${{ inputs.control-plane || vars.INFRA_CONTROL_PLANE }}
+          PROJECT: ${{ vars.INFRA_PROJECT_ID }}
+          MANIFEST_DIR: ${{ inputs.manifest-dir }}
+        run: |
+          set -euo pipefail
+          CP=${CP%/}
+          python3 -c 'import yaml' 2>/dev/null || pip install --quiet pyyaml
+          python3 - "$MANIFEST_DIR" > sql.json <<'PY2'
+          import json, os, re, sys
+          import yaml
+          base = sys.argv[1]
+          doc = yaml.safe_load(open(os.path.join(base, "infra.yml"))) or {}
+          files = []
+          for svc, cfg in (doc.get("services") or {}).items():
+              for db in (cfg or {}).get("databases") or []:
+                  if not isinstance(db, dict) or not (db.get("scrub_file") or db.get("check_file")):
+                      continue
+                  entry = {"db": f"{svc}:{db.get('inject_as', '')}"}
+                  for key, kind in (("scrub_file", "scrub"), ("check_file", "check")):
+                      f = db.get(key)
+                      if not f:
+                          continue
+                      if not re.fullmatch(r"\.infradeploy/[A-Za-z0-9._/-]{1,200}\.sql", f) or ".." in f:
+                          sys.exit(f"{key} {f!r} must be a .sql file inside .infradeploy/")
+                      # the paths in infra.yml start with .infradeploy/; the files sit in the manifest folder
+                      path = os.path.join(base, f[len(".infradeploy/"):])
+                      if not os.path.isfile(path):
+                          sys.exit(f"{f} is named in infra.yml but missing")
+                      entry[key], entry[kind] = f, open(path, encoding="utf-8").read()
+                  files.append(entry)
+          app = str(doc.get("name") or "")
+          print(json.dumps({"files": files, "app": app}))
+          PY2
+          [[ -n $PROJECT ]] && jq --arg p "$PROJECT" '. + {project: $p} | del(.app)' sql.json > sql2.json && mv sql2.json sql.json
+          token=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$CP" | jq -r .value)
+          code=$(curl -sS -o sent.json -w '%{http_code}' -X POST "$CP/api/v1/cleaning-sql" -H "Authorization: Bearer $token" \
+                   -H 'Content-Type: application/json' --data-binary @sql.json)
+          if [[ $code != 200 ]]; then
+            echo "::warning::Shiplet did not take the cleaning SQL (HTTP $code): $(head -c 300 sent.json). Previews keep using the approved version."
+          elif [[ $(jq '.waiting | length' sent.json) -gt 0 ]]; then
+            echo "::notice::New cleaning SQL for $(jq -r '.waiting | join(", ")' sent.json): an admin must approve it in Shiplet (project → Databases) before previews use it."
+          else
+            echo "Cleaning SQL: nothing new."
           fi

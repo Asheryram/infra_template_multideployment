@@ -59,4 +59,15 @@ T3=$(sign acme/shop refs/heads/main)
 code=$(curl -s -o /dev/null -w '%{http_code}' -X POST $CP/api/v1/deploy -H "Authorization: Bearer $T3" -H 'Content-Type: application/json' -d "$(req $PID destroy prod)"); [[ $code == 403 ]] && ok "prod can't be destroyed by a workflow" || bad "destroy prod ($code)"
 curl -s -o /dev/null -X POST $CP/api/v1/deploy -H "Authorization: Bearer $T3" -H 'Content-Type: application/json' -d "$(req $PID destroy pr-7)"; sleep 4
 grep -q "destroy --app shop --env pr-7" cli-calls && ok "preview destroyed via the agent" || bad "destroy"
+SQLB='{"app":"shop","files":[{"db":"web:DATABASE_URL","scrub_file":".infradeploy/seed/scrub.sql","scrub":"UPDATE users SET email = id"}]}'
+[[ $(curl -s -X POST $CP/api/v1/plan -H "Authorization: Bearer $T" -H 'Content-Type: application/json' -d '{"app":"shop"}' | jq -r .send_sql) == false ]] \
+  && [[ $(curl -s -X POST $CP/api/v1/plan -H "Authorization: Bearer $T3" -H 'Content-Type: application/json' -d '{"app":"shop"}' | jq -r .send_sql) == true ]] \
+  && ok "plan asks for cleaning SQL on the production branch only" || bad "plan send_sql"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST $CP/api/v1/cleaning-sql -H "Authorization: Bearer $T" -H 'Content-Type: application/json' -d "$SQLB"); [[ $code == 403 ]] && ok "a pull request can't send cleaning SQL" || bad "cleaning SQL from a PR ($code)"
+r=$(curl -s -X POST $CP/api/v1/cleaning-sql -H "Authorization: Bearer $T3" -H 'Content-Type: application/json' -d "$SQLB")
+[[ $(jq -r '.waiting[0]' <<<"$r") == web:DATABASE_URL && $($P -c "SELECT approved_hash IS NULL AND pending_hash IS NOT NULL FROM repo_sql WHERE project_id='$PID'") == t ]] \
+  && ok "cleaning SQL from main waits for approval" || bad "cleaning SQL from main: $r"
+JF=$($P -c "INSERT INTO jobs (project_id, server_id, action, env, tag, status, claimed_at) VALUES ('$PID','$SID','deploy','pr-9','sha-x','running',now()) RETURNING id" | head -1)
+curl -s -o /dev/null -X POST $CP/api/v1/agent/jobs/$JF -H "Authorization: Bearer $(cat agent.key)" -H 'Content-Type: application/json' -d '{"status":"failed","output":"unhealthy","app_logs":"── web (Exited 1)\nboom"}'
+[[ $($P -c "SELECT app_logs IS NOT NULL AND app_logs_until > now() FROM jobs WHERE id='$JF'") == t ]] && ok "a failed deploy keeps the app's output" || bad "failure logs"
 echo "passed=$pass failed=$fail"; exit $fail

@@ -9,7 +9,8 @@ import { listAgentTokens, listGroups, listGuestLinks, previewGroups } from "@/li
 import { logsRole } from "@/lib/logs";
 import { CopyBlock, DeleteVariable, Destroy, PasteVariables, RegistryForm, Redeploy, RemoveProject, VariableForm } from "./forms";
 import { AGENTS_MD, INFRA_YML, WORKFLOW_YML, cpUrl, fill } from "@/lib/starter";
-import { AutoCreate, EnvDatabases, PreviewDataForm, Rebuild } from "./db-forms";
+import { ApproveSql, AutoCreate, EnvDatabases, PreviewDataForm, Rebuild } from "./db-forms";
+import { governing, related, repoSql, sqlBranch } from "@/lib/repo-sql";
 import { AgentTokens, GuestLinks, MembersAccess, PublicPreviews, SignInLock } from "../../access-forms";
 import { EditTracking } from "../../forms";
 import { AddPanel, Badge, Card, List, OpenLink, Row, StatusBadge, Tabs, ago, what, who } from "../../../../ui";
@@ -140,20 +141,48 @@ async function VariablesTab({ org, p, vars, canEdit, isAdmin, previews, services
 async function DatabasesTab({ org, p, envs, envNames, canEdit, isAdmin }: {
   org: O; p: P; envs: Awaited<ReturnType<typeof liveEnvs>>; envNames: string[]; canEdit: boolean; isAdmin: boolean;
 }) {
-  const [infos, preview] = await Promise.all([lastInfo(p.id), previewData(p.id)]);
+  const [infos, preview, fromRepo] = await Promise.all([lastInfo(p.id), previewData(p.id), repoSql(p.id)]);
   const info = new Map(infos.map((i) => [i.env, i]));
   const dbIds = [...new Set(infos.flatMap((i) => i.result.databases.map((d) => d.id)))];
   const pd = preview.find((x) => x.db_id === "") ?? preview[0] ?? null;
+  const used = pd ? governing(fromRepo, pd.db_id) : null;
+  const branch = sqlBranch(p);
   return (<>
     <Card title="Preview data">
       <p>New previews start with <b>{pd ? `${SRC[pd.source]}${pd.source === "env" ? ` ${pd.from_env}` : ""}` : "empty databases"}</b>
-        {pd && (pd.scrub_sql || pd.check_sql) && <span className="kv"> · cleaned{pd.check_sql ? " and checked" : ""}</span>}</p>
+        {pd && (used || pd.scrub_sql || pd.check_sql) && <span className="kv"> · cleaned{(used ? used.approved_check : pd.check_sql) ? " and checked" : ""}{used ? " by the repo's SQL" : ""}</span>}</p>
+      {pd && related(fromRepo, pd.db_id)?.pending_hash && <p className="row-sub">New cleaning SQL from the repo waits for an admin (below).</p>}
       {pd?.status && <p className="row-sub">Last build <Link href={`/o/${org.slug}/jobs/${pd.last_job}`}><StatusBadge status={pd.status} /></Link> {ago(pd.finished_at)}</p>}
       {pd && pd.source !== "empty" && pd.source !== "upload" && canEdit && <Rebuild org={org.slug} project={p.id} db={pd.db_id} />}
       {canEdit && <AddPanel label="Change where preview data comes from">
         <PreviewDataForm org={org.slug} project={p.id} pubkey={p.enc_pubkey} keyId={p.enc_key_id} dbIds={dbIds} envs={envNames} isAdmin={isAdmin}
-          current={pd ? { source: pd.source, from_env: pd.from_env, scrub_sql: pd.scrub_sql, check_sql: pd.check_sql, no_scrub: pd.no_scrub } : null} />
+          current={pd ? { source: pd.source, from_env: pd.from_env, scrub_sql: pd.scrub_sql, check_sql: pd.check_sql, no_scrub: pd.no_scrub } : null}
+          repoSql={fromRepo.filter((r) => governing(fromRepo, r.db_id)).map((r) => ({ db: r.db_id, file: r.scrub_file || r.check_file }))} />
       </AddPanel>}
+    </Card>
+    <Card title="Cleaning SQL from the repo">
+      {fromRepo.length === 0
+        ? <p className="hint">Keep the clean-up and check SQL in your repo so changes are reviewed: name the files in infra.yml
+            (<code>scrub_file</code> and <code>check_file</code> under a database). Shiplet reads them only from {branch
+              ? <>the <code>{branch}</code> branch</> : "the branch that feeds production"}, and uses a new version only once an admin
+            approves it here. <Link href="/docs#cleaning-sql">How</Link></p>
+        : <ul className="list2">{fromRepo.map((r) => (
+          <li key={r.db_id} className="row2 stack-row"><div className="row-main">
+            <div className="row-title"><code>{r.db_id}</code> <span className="kv">· {[r.scrub_file, r.check_file].filter(Boolean).join(", ") || "no files now"}</span></div>
+            {r.approved_hash
+              ? <div className="row-sub">In use: {r.approved_scrub || r.approved_check ? <>commit <code>{r.approved_commit?.slice(0, 12)}</code></> : "none (removed from the repo)"},
+                  approved by {r.approved_by ?? "someone"} {ago(r.approved_at)}
+                  {(r.approved_scrub || r.approved_check) && <details><summary>Read it</summary>
+                    <pre>{r.approved_scrub || "-- no clean-up SQL"}</pre>{r.approved_check && <pre>{r.approved_check}</pre>}</details>}</div>
+              : <div className="row-sub">Not in use yet: until it&apos;s approved, the dashboard&apos;s own SQL applies.</div>}
+            {r.pending_hash && <div className="row-sub"><Badge tone="busy">waiting</Badge> {r.pending_scrub || r.pending_check
+                ? <>New version from commit <code>{r.pending_commit?.slice(0, 12)}</code>, {ago(r.pending_at)}</>
+                : <>Removed from infra.yml at commit <code>{r.pending_commit?.slice(0, 12)}</code>: approving stops using the repo&apos;s SQL</>}
+              {(r.pending_scrub || r.pending_check) && <details open={isAdmin}><summary>Read it before approving</summary>
+                <pre>{r.pending_scrub || "-- no clean-up SQL"}</pre>{r.pending_check && <pre>{r.pending_check}</pre>}</details>}
+              {isAdmin ? <ApproveSql org={org.slug} project={p.id} db={r.db_id} hash={r.pending_hash} />
+                : <span className="hint"> An admin approves it.</span>}</div>}
+          </div></li>))}</ul>}
     </Card>
     <Card title="Per environment">
       {envs.length === 0 ? <p className="empty">Nothing running yet.</p> : (

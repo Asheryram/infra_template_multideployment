@@ -54,18 +54,30 @@ export async function claimJob(serverId: string) {
 }
 
 /** The agent reports progress or the result. Only its own running jobs can be updated. */
+export const FAILURE_LOGS_DAYS = 3;
+/** Failed deploys' app output goes after FAILURE_LOGS_DAYS. */
+export async function purgeFailureLogs() {
+  await q("UPDATE jobs SET app_logs = NULL, app_logs_until = NULL WHERE app_logs IS NOT NULL AND app_logs_until < now()");
+}
+
 export async function reportJob(serverId: string, jobId: string,
-  r: { status?: string; output?: string; url?: string; urls?: string; result?: unknown }) {
+  r: { status?: string; output?: string; url?: string; urls?: string; result?: unknown; app_logs?: unknown }) {
   const final = r.status === "succeeded" || r.status === "failed";
+  // a failed deploy's app output, kept FAILURE_LOGS_DAYS (it can hold personal data); the agent blanks secrets first
+  const appLogs = r.status === "failed" && typeof r.app_logs === "string" && r.app_logs ? r.app_logs.slice(-200_000) : null;
   // only a small, structured result is kept (db info: names, states, sizes)
   const result = r.result && typeof r.result === "object" && JSON.stringify(r.result).length < 50_000 ? JSON.stringify(r.result) : null;
   const rows = await q<{ id: string; params: { upload_url?: string } | null; action: string; env: string; project_id: string }>(
     `UPDATE jobs SET output = right($3, 20000), url = COALESCE($4, url), urls = COALESCE($5, urls),
             status = CASE WHEN $6 THEN $7::job_status ELSE status END,
             finished_at = CASE WHEN $6 THEN now() ELSE finished_at END,
-            result = COALESCE($8::jsonb, result)
+            result = COALESCE($8::jsonb, result),
+            app_logs = CASE WHEN action IN ('deploy', 'redeploy') THEN COALESCE($9, app_logs) END,
+            app_logs_until = CASE WHEN $9::text IS NOT NULL AND action IN ('deploy', 'redeploy')
+                                  THEN now() + make_interval(days => $10) ELSE app_logs_until END
       WHERE id = $1 AND server_id = $2 AND status = 'running' RETURNING id, params, action, env, project_id`,
-    [jobId, serverId, r.output ?? "", r.url ?? null, r.urls ?? null, final, final ? r.status : "running", result]);
+    [jobId, serverId, r.output ?? "", r.url ?? null, r.urls ?? null, final, final ? r.status : "running", result, appLogs, FAILURE_LOGS_DAYS]);
+  if (appLogs) await purgeFailureLogs();
   const uploadUrl = rows[0]?.params?.upload_url;
   if (final && uploadUrl) {
     // the server has the (encrypted) upload now, or failed with it: either way it's not kept

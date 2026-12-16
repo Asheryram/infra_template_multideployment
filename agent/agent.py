@@ -15,7 +15,7 @@ each secret in the browser to that key, so only this server can read it; the con
 """
 import base64, io, json, os, re, shutil, subprocess, sys, tarfile, tempfile, threading, time, urllib.error, urllib.request
 
-VERSION = "0.6.0"
+VERSION = "0.6.1"
 CP = os.environ.get("INFRA_CONTROL_PLANE", "").rstrip("/")
 KEY_FILE = os.environ.get("INFRA_AGENT_KEY_FILE", "/etc/infra/agent.key")
 CLI = os.environ.get("INFRA_CLI", "/opt/infra/bin/infra")
@@ -992,6 +992,15 @@ def run(job, key, enc=None):
         meta = read_meta(job["app"], job["env"]) if ok and job["action"] in ("deploy", "redeploy") else {}
         result = {"status": "succeeded" if ok else "failed", "output": "".join(out)[-20000:],
                   "url": meta.get("URL", ""), "urls": meta.get("URLS", "")}
+        if not ok and job["action"] in ("deploy", "redeploy"):
+            # what the app printed as it failed: kept with this deploy for a few days, so a failed preview can be
+            # debugged after its containers are gone. Secrets are blanked as for the Logs page.
+            try:
+                logs = run_logs({"app": job["app"], "env": job["env"], "params": {"lines": 300}})
+                if logs["status"] == "succeeded":
+                    result["app_logs"] = logs["output"]
+            except Exception as e:
+                log(f"job {jid}: could not read the app's output ({e})")
         if ok and job["action"] in ("deploy", "redeploy"):
             dbs = db_status(job["app"], job["env"])
             if dbs is not None:

@@ -97,6 +97,18 @@ db_template_for() {
 #   develop  → 10 connections, 30 s statement timeout
 #   staging  → 20 connections, no timeout
 #   prod     → no limit, no timeout
+# The pool size an app should use so it stays under its role's connection cap, leaving 2 for migrations and psql.
+# Injected next to each database URL as <NAME>_POOL_SIZE (DATABASE_URL → DATABASE_POOL_SIZE). Production has no cap:
+# 20 is a default the app may ignore or override with a variable.
+db_pool_size() {
+  case $1 in
+    preview) echo 3 ;;
+    develop) echo 8 ;;
+    staging) echo 18 ;;
+    *)       echo 20 ;;
+  esac
+}
+
 db_ensure() {
   local db=$1 role=$2 pw=$3 tpl=${4:-} cls=${5:-}
   pg_wait

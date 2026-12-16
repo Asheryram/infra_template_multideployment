@@ -54,6 +54,15 @@ export default function Docs() {
         <pre>{fill(INFRA_YML, ex)}</pre>
         <h3><code>.github/workflows/shiplet.yml</code>: you never edit this</h3>
         <pre>{fill(WORKFLOW_YML, ex)}</pre>
+        <p className="hint" id="versions"><b>Versions.</b> <code>@shiplet-v1</code> is a release tag: it only moves to releases that keep
+          every existing repo working (new options are optional; nothing you use is removed or renamed). To freeze on one exact
+          release, use its own tag, e.g. <code>@shiplet-v1.0.0</code>; it never moves. A breaking change would come as
+          <code>@shiplet-v2</code>, announced here. Repos still calling <code>@saas</code> keep working but get a warning in each run:
+          change it to <code>@shiplet-v1</code>.</p>
+        <p className="hint" id="runs"><b>Overlapping runs.</b> A new push to a pull request cancels that pull request&apos;s run still in
+          progress, so only the newest commit is built. Pushes to a branch never cancel each other: they queue, and each commit deploys
+          in order. Closing a pull request doesn&apos;t cancel its running deploy either: the removal waits for it, then removes the
+          preview. Deploys to one environment never run at the same time.</p>
       </section>
 
       <section id="pr"><h2>3. Open a pull request</h2>
@@ -71,6 +80,12 @@ export default function Docs() {
             the plain address (<code>my-shop.…</code>, previews <code>my-shop-pr-12.…</code>); others get <code>&lt;service&gt;-my-shop.…</code>.</td></tr>
           <tr><td><code>image</code></td><td>Where the image is pushed, without a tag: <code>ghcr.io/&lt;owner&gt;/&lt;name&gt;</code>,
             or any registry (<a href="#registries">other registries</a>). Private is fine.</td></tr>
+          <tr><td><code>build</code></td><td>Optional, default <code>true</code>. <code>build: false</code> when your own CI already builds this
+            image, so it isn&apos;t built twice. Your CI must push <code>&lt;image&gt;:sha-&lt;first 12 characters of the commit&gt;</code> and
+            label it <code>org.opencontainers.image.revision=&lt;commit&gt;</code> (<code>docker/metadata-action</code> does both). On a pull
+            request the commit is its head (<code>github.event.pull_request.head.sha</code>), not GitHub&apos;s merge commit. The Shiplet run
+            waits up to 40 minutes for that image and refuses one whose label names another commit, so a preview always runs the code
+            under review. <a href="#own-workflow">Your own workflow</a> is the other way to build once.</td></tr>
           <tr><td><code>build_context</code>, <code>dockerfile</code></td><td>Optional: build from a folder (default the repo root,
             with <code>Dockerfile</code> in it).</td></tr>
           <tr><td><code>build_secrets</code></td><td>Optional: names of repository secrets the image build may read, for example a token
@@ -81,10 +96,17 @@ export default function Docs() {
           <tr><td><code>health_path</code></td><td>Checked after each rollout; answer 200 when ready. Production rolls back if the new
             version isn&apos;t healthy.</td></tr>
           <tr><td><code>required_env</code></td><td>Variables the app can&apos;t start without: a deploy missing one stops before changing
-            anything, and says which.</td></tr>
+            anything, and says which. Database URLs Shiplet injects count, so <code>required_env: [DATABASE_URL]</code> passes once the
+            database exists and stops the deploy while it doesn&apos;t.</td></tr>
           <tr><td><code>databases</code></td><td><code>- inject_as: DATABASE_URL</code> gives the service a Postgres database per
-            environment; <code>auto_create: [preview]</code> makes one for every pull request.</td></tr>
-          <tr><td><code>migrate</code></td><td><code>service</code> and <code>cmd</code>: run before each rollout, e.g. your migrations.</td></tr>
+            environment, and <code>DATABASE_POOL_SIZE</code> beside it (<a href="#databases">connection caps</a>).
+            <code>auto_create: [preview]</code> makes one for every pull request (also <code>develop</code>, <code>staging</code>; never
+            production). <code>scrub_file</code> and <code>check_file</code>: <a href="#cleaning-sql">cleaning SQL from the repo</a>.</td></tr>
+          <tr><td><code>migrate</code></td><td><code>service</code> (default: the last service listed) and <code>cmd</code>: run before each
+            rollout, e.g. your migrations. It runs in a one-off container of that service&apos;s new image, through <code>sh -c</code> (the
+            image needs a shell), in the image&apos;s <code>WORKDIR</code>, with the service&apos;s variables and database URLs. It&apos;s
+            skipped while the service has no database yet. If it fails, the deploy stops before the rollout, so the old version
+            keeps running (on a database your migration may have partly changed: write migrations that can run again).</td></tr>
           <tr><td><code>check</code></td><td>Optional: a command run after each preview deploy (e.g. end-to-end tests); its result is
             on the pull request.</td></tr>
         </tbody></table>
@@ -114,6 +136,13 @@ CMD ["node", "server.js"]`}</pre>
           <li><b>Pulling</b> (your server): a public image needs nothing. A private one outside GitHub needs a read-only login in Shiplet:
             project → Settings → <b>Private registry</b>. It&apos;s encrypted in your browser for your server alone.</li>
         </ul>
+      </section>
+
+      <section id="tags"><h2>Image tags</h2>
+        <p>Shiplet&apos;s build pushes one tag per commit to each service&apos;s <code>image</code>: <code>sha-</code> and the first 12
+          characters of the commit (a pull request&apos;s head commit). Nothing else: no <code>latest</code>, no branch names. Its build
+          cache lives in GitHub Actions&apos; cache, not in your registry. If your own CI pushes to the same image, use other tags, or let
+          your CI build it and set <code>build: false</code>. Your server deploys exactly that tag and never pulls anything else.</p>
       </section>
 
       <section id="own-workflow"><h2>Your own workflow</h2>
@@ -150,15 +179,47 @@ CMD ["node", "server.js"]`}</pre>
           fetched from your server when you ask. Values of your variables and database passwords are blanked on the server
           before the lines leave it. Previews, develop and staging: maintainers. Production: admins. Only the newest request
           is kept. Needs agent 0.5.1 or later (<code>sudo infra-agent-update</code>).</p>
+        <p>When a deploy fails, your server also saves what the app printed at that moment (300 lines per container, secrets
+          blanked) with that deploy, for 3 days, so you can still read it after the preview is gone: the Logs page lists recent
+          failed deploys, and each one&apos;s page shows the output. Same readers as above. Needs agent 0.6.1.</p>
       </section>
 
       <section id="databases"><h2>Databases</h2>
-        <p>Project → Databases. New previews start empty, or from <b>preview data</b>: a copy of another environment, a dump file or a
-          Postgres URL, cleaned by your own SQL and checked before any preview sees it. Real production data never goes to a
-          preview any other way. Each preview database is limited in size (2 GB by default): past it, it turns read-only until reset.
-          Connections are capped per database: 5 in a preview, 10 in develop, 20 in staging, none in production. Size your
-          app&apos;s pool to fit (Prisma: add <code>connection_limit=3</code> to the URL); a bigger pool fails with &quot;too many
-          connections&quot; under load.</p>
+        <p>Postgres 16 on your server, one database per declared database and environment, each with its own user.</p>
+        <p><b>Where each environment&apos;s database comes from.</b> Previews: created on deploy (<code>auto_create: [preview]</code>, on by
+          default in project → Databases). Develop and staging: the same, if you add them to <code>auto_create</code> or tick them in
+          project → Databases; otherwise create them there (maintainers). Production: never created by a deploy; an admin creates it
+          in project → Databases, or you point <code>DATABASE_URL</code> at an outside database with a production variable (a
+          variable with the same name wins over the injected one). Until a database exists, its URL isn&apos;t injected.</p>
+        <p><b>Preview data</b> (project → Databases → Preview data, maintainers; from production, admins) is what new previews start
+          with: empty, a copy of another environment, a dump file or a Postgres URL. It is set in the dashboard, not in infra.yml,
+          because it names where real data lives. It&apos;s copied into a scratch database, cleaned with your <b>clean-up SQL</b>, and
+          tested with your <b>check SQL</b>, which must return no rows; only then does it replace what previews start from, and a
+          failure leaves the previous version in place. The clean-up SQL runs as one transaction (all of it or none), as the
+          database&apos;s owner; the check runs after it. A copy of production must be cleaned. Real production data never reaches a
+          preview any other way. The SQL itself can live in your repo: see below.</p>
+        <p><b>Size and connections.</b> Each preview database is limited in size (2 GB by default): past it, it turns read-only until
+          reset. Connections are capped per database: 5 in a preview, 10 in develop, 20 in staging, none in production. Next to each
+          URL Shiplet injects a pool size that fits, named after it (<code>DATABASE_URL</code> → <code>DATABASE_POOL_SIZE</code>):
+          3, 8 and 18, and 20 in production, leaving room for migrations. Use it for your pool (node-postgres:{" "}
+          <code>max: Number(process.env.DATABASE_POOL_SIZE)</code>; Prisma: append <code>?connection_limit=</code> with it to the URL
+          in your start script). Two services sharing one database share the cap. A bigger pool fails with &quot;too many
+          connections&quot; under load. Shiplet doesn&apos;t add it to the URL itself: only Prisma understands that option, and other
+          Postgres clients refuse a URL with options they don&apos;t know.</p>
+      </section>
+
+      <section id="cleaning-sql"><h2>Cleaning SQL from the repo</h2>
+        <p>Keep the clean-up and check SQL in your repo, so every change is reviewed in a pull request:</p>
+        <pre>{`databases:
+  - inject_as: DATABASE_URL
+    auto_create: [preview]
+    scrub_file: .infradeploy/seed/scrub.sql   # clean-up: runs on the copy, as one transaction
+    check_file: .infradeploy/seed/check.sql   # must return no rows`}</pre>
+        <p>This SQL is what keeps real people&apos;s data out of previews, so a pull request can&apos;t change what&apos;s used. Shiplet
+          reads the files only from the branch that feeds production (or staging, then develop, if nothing does), when a push there
+          runs the workflow. A new version is shown in project → Databases and is <b>not used until an admin approves it</b>; until
+          then the approved one is. Removing the files from infra.yml waits for approval the same way. Once approved, the repo&apos;s
+          SQL replaces the dashboard&apos;s for that database; <b>Build again now</b> applies it to new previews.</p>
       </section>
 
       <section id="access"><h2>Who can open previews</h2>

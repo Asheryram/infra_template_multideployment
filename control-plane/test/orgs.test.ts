@@ -43,6 +43,7 @@ before(async () => {
   await c.query(sql("014_registry_login.sql"));
   await c.query(sql("015_logs.sql"));
   await c.query(sql("016_preview_signin_overrides.sql"));
+  await c.query(sql("017_repo_cleaning_sql_and_failure_logs.sql"));
   await c.end();
   db = await import("../lib/db.ts");
   orgs = await import("../lib/orgs.ts");
@@ -574,6 +575,71 @@ test("preview data: sources are validated, live sources need clean-up or an expl
   const a = await withEnvs("admin", ["prod"]);
   assert.equal(await code(d.setPreviewData(a.org, a.p, a.member, "a", { db: "", source: "env", from: "prod", noScrub: true })), 403);  // prod: scrub required
   assert.equal(await code(d.setPreviewData(a.org, a.p, a.member, "a", { db: "", source: "env", from: "prod", scrub: "UPDATE u SET e='x'" })), 200);
+});
+
+test("cleaning SQL from the repo: only approved versions are used, an admin approves exactly what they read", { skip }, async () => {
+  const d = await dbs();
+  const r = await import("../lib/repo-sql.ts");
+  const a = await withEnvs("admin", ["prod", "staging"]);
+  const lastTemplate = async () => (await db.q<{ params: { scrub?: string; check?: string } }>(
+    "SELECT params FROM jobs WHERE project_id = $1 AND env = 'template' ORDER BY created_at DESC LIMIT 1", [a.p.id]))[0].params;
+  // what the workflow may send
+  assert.equal(typeof r.parseFiles({ files: [{ db: "api:DATABASE_URL", scrub_file: "../etc/x.sql" }] }), "string");
+  assert.equal(typeof r.parseFiles({ files: [{ db: "nope", scrub: "x" }] }), "string");
+  assert.equal(typeof r.parseFiles({ files: [{ db: "api:DATABASE_URL", scrub: "x".repeat(100_001) }] }), "string");
+  assert.equal(r.sqlBranch({ prod_branch: "", staging_branch: "release", develop_branch: "dev" }), "release");
+  // a new version waits; the dashboard's SQL applies until it's approved
+  await d.setPreviewData(a.org, a.p, a.member, "a", { db: "", source: "env", from: "prod", scrub: "UPDATE u SET e = 'dash'" });
+  const files = [{ db: "api:DATABASE_URL", scrub_file: ".infradeploy/seed/scrub.sql", scrub: "UPDATE u SET e = 'repo'", check: "SELECT 1 WHERE false" }];
+  assert.deepEqual(await r.receiveRepoSql(a.p.id, a.org.id, "abc123", files), ["api:DATABASE_URL"]);
+  assert.deepEqual(await r.receiveRepoSql(a.p.id, a.org.id, "abc123", files), ["api:DATABASE_URL"]);   // same version: still one waiting
+  await d.rebuildPreviewData(a.org, a.p, "a", "");
+  assert.equal((await lastTemplate()).scrub, "UPDATE u SET e = 'dash'");
+  // approving needs the admin role and the exact version read
+  const [row] = await r.repoSql(a.p.id);
+  const m = await withEnvs("maintainer", []);
+  assert.equal(await code(r.approveRepoSql(m.org, a.p.id, m.member, "m", "api:DATABASE_URL", row.pending_hash!)), 403);
+  assert.equal(await code(r.approveRepoSql(a.org, a.p.id, a.member, "a", "api:DATABASE_URL", "0".repeat(64))), 403);
+  await r.approveRepoSql(a.org, a.p.id, a.member, "a", "api:DATABASE_URL", row.pending_hash!);
+  // the approved repo SQL now wins over the form's, for the app's only database too
+  await d.setPreviewData(a.org, a.p, a.member, "a", { db: "", source: "env", from: "prod", scrub: "UPDATE u SET e = 'form'" });
+  assert.deepEqual([(await lastTemplate()).scrub, (await lastTemplate()).check], ["UPDATE u SET e = 'repo'", "SELECT 1 WHERE false"]);
+  // a weaker version merged later changes nothing until approved
+  assert.deepEqual(await r.receiveRepoSql(a.p.id, a.org.id, "def456", [{ db: "api:DATABASE_URL", scrub: "SELECT 1" }]), ["api:DATABASE_URL"]);
+  await d.rebuildPreviewData(a.org, a.p, "a", "");
+  assert.equal((await lastTemplate()).scrub, "UPDATE u SET e = 'repo'");
+  // sending the approved version again clears what was waiting; removing the files waits for approval too
+  assert.deepEqual(await r.receiveRepoSql(a.p.id, a.org.id, "abc999", files), []);
+  assert.deepEqual(await r.receiveRepoSql(a.p.id, a.org.id, "fff000", []), ["api:DATABASE_URL"]);
+  await d.rebuildPreviewData(a.org, a.p, "a", "");
+  assert.equal((await lastTemplate()).scrub, "UPDATE u SET e = 'repo'");
+  const [gone] = await r.repoSql(a.p.id);
+  await r.approveRepoSql(a.org, a.p.id, a.member, "a", "api:DATABASE_URL", gone.pending_hash!);
+  // the repo no longer provides it, and the dashboard's saved SQL is the form's last one
+  await d.rebuildPreviewData(a.org, a.p, "a", "");
+  assert.equal((await lastTemplate()).scrub, "UPDATE u SET e = 'form'");
+  const audit = await db.q<{ action: string }>("SELECT action FROM audit WHERE org_id = $1 AND action LIKE 'db:repo-sql%'", [a.org.id]);
+  assert.ok(audit.some((x) => x.action === "db:repo-sql-approved") && audit.some((x) => x.action === "db:repo-sql-received"));
+});
+
+test("a failed deploy keeps the app's output for a few days; nothing else does", { skip }, async () => {
+  const jobsLib = await import("../lib/jobs.ts");
+  const logs = await import("../lib/logs.ts");
+  const m = await projectWithServer("maintainer");
+  const job = async (action: string) => (await db.q<{ id: string }>(
+    "INSERT INTO jobs (project_id, server_id, action, env, status, claimed_at) VALUES ($1, $2, $3, 'pr-8', 'running', now()) RETURNING id",
+    [m.p.id, m.p.server_id, action]))[0].id;
+  const failed = await job("deploy"), ok = await job("deploy"), sync = await job("sync-vars");
+  await jobsLib.reportJob(m.p.server_id, failed, { status: "failed", output: "unhealthy", app_logs: "── api (Exited 1)\nboom" });
+  await jobsLib.reportJob(m.p.server_id, ok, { status: "succeeded", output: "ok", app_logs: "ignored" });
+  await jobsLib.reportJob(m.p.server_id, sync, { status: "failed", output: "x", app_logs: "ignored" });
+  const rows = await db.q<{ id: string; app_logs: string | null }>("SELECT id, app_logs FROM jobs WHERE id = ANY($1)", [[failed, ok, sync]]);
+  assert.deepEqual(Object.fromEntries(rows.map((r) => [r.id, r.app_logs])), { [failed]: "── api (Exited 1)\nboom", [ok]: null, [sync]: null });
+  assert.deepEqual((await logs.failureLogs(m.p.id)).map((f) => f.id), [failed]);
+  await db.q("UPDATE jobs SET app_logs_until = now() - interval '1 minute' WHERE id = $1", [failed]);
+  assert.deepEqual(await logs.failureLogs(m.p.id), []);
+  await jobsLib.purgeFailureLogs();
+  assert.equal((await db.q<{ app_logs: string | null }>("SELECT app_logs FROM jobs WHERE id = $1", [failed]))[0].app_logs, null);
 });
 
 test("preview data jobs carry only sealed values, and an upload is used once", { skip }, async () => {

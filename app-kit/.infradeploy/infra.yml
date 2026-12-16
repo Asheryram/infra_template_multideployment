@@ -21,6 +21,8 @@ services:
     # build_secrets: [NPM_TOKEN] # repository secrets (GitHub → Settings → Secrets → Actions) the build may read, as
     #                            # `RUN --mount=type=secret,id=NPM_TOKEN`: never stored in the image. Needs
     #                            # `secrets: inherit` in .github/workflows/shiplet.yml.
+    # build: false              # Shiplet: your own CI builds and pushes <image>:sha-<12 chars of the commit>, labelled
+    #                            # org.opencontainers.image.revision=<commit>; the Shiplet run waits for it instead of building
 
     # Keys this service MUST have (from .infradeploy/env or console variables). A missing
     # key blocks the deploy before anything changes. Add a key here in the same PR as the feature.
@@ -36,6 +38,10 @@ services:
     databases: []
     #  - inject_as: DATABASE_URL
     #    auto_create: [preview] # a fresh database for every pull request, no manual step
+    #    scrub_file: .infradeploy/seed/scrub.sql  # Shiplet: the template's clean-up SQL, read from the production branch
+    #    check_file: .infradeploy/seed/check.sql  # and used once an admin approves it (self-hosted: `infra db template --scrub`)
+    # Next to each injected URL the service also gets <NAME>_POOL_SIZE (DATABASE_URL → DATABASE_POOL_SIZE): a pool size
+    # under the class's connection cap (preview 3, develop 8, staging 18, prod 20).
     #  - inject_as: ANALYTICS_DATABASE_URL
     #    password: analytics    # optional: fixed password instead of a generated one
 

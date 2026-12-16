@@ -10,6 +10,7 @@ import { createAgentToken, createGroup, createGuestLink, deleteGroup, revokeAgen
 import { dbAction, rebuildPreviewData, setAutoCreate, setPreviewData, type PreviewSource, setPreviewAuthLocked, setPreviewPublic } from "@/lib/databases";
 import { NAME, REPO, checkTracking } from "@/lib/rules";
 import { requestLogs } from "@/lib/logs";
+import { approveRepoSql } from "@/lib/repo-sql";
 import { newToken, sha256 } from "@/lib/secrets";
 
 export type Result = { ok?: boolean; error?: string; command?: string; projectId?: string; link?: string; message?: string; token?: string } | null;
@@ -301,6 +302,17 @@ export async function savePreviewData(_: Result, f: FormData): Promise<Result> {
   });
   if (jobId) redirect(`/o/${slug}/jobs/${jobId}`);
   return r;
+}
+
+/** An admin approves the cleaning SQL the repo's production branch sent (the exact version they read: `hash`). */
+export async function approveCleaningSql(_: Result, f: FormData): Promise<Result> {
+  const u = await me();
+  return guarded(async () => {
+    const { o, p } = await projectFor(u, f);
+    await approveRepoSql(o, p.id, u.id, u.login, field(f, "db"), field(f, "hash"));
+    revalidatePath(`/o/${o.slug}/projects/${p.id}`);
+    return { ok: true, message: "Approved. The next preview data build uses it: build again now to apply it to new previews." };
+  });
 }
 
 export async function rebuildPreview(_: Result, f: FormData): Promise<Result> {

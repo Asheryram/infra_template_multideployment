@@ -61,8 +61,16 @@ working and its repos can't deploy.
 1. Dashboard → add a server, run the install command on it.
 2. Dashboard → add a project; copy its id.
 3. In the app repo: Actions **variables** `INFRA_CONTROL_PLANE=https://<your-domain>` and `INFRA_PROJECT_ID=<id>`,
-   and call `Asheryram/infra_template_multideployment/.github/workflows/deploy-saas.yml@saas` where the workflow
+   and call `Asheryram/infra_template_multideployment/.github/workflows/deploy-saas.yml@shiplet-v1` where the workflow
    used `deploy-webhook.yml` (same inputs, no secrets).
+
+## Releasing the workflows
+
+App repos run the workflows at a release tag, never at the `saas` branch: `shiplet-v1` moves to each compatible release,
+`shiplet-v1.2.0` never moves. Release with `scripts/release-shiplet.sh 1.2.0 --push` from a clean `saas`. A compatible
+release keeps every existing repo working without edits: new inputs are optional, nothing is removed or renamed
+(inputs, outputs, permissions, infra.yml keys), and the control plane keeps answering older workflows. Anything else
+is `shiplet-v2`. Runs still calling `@saas` get a warning asking them to switch.
 
 ## Variables and secrets
 

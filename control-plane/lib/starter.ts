@@ -1,6 +1,6 @@
 // The files an app repo needs to use Shiplet: one source for the dashboard's Setup tab, /init.sh and /docs, so they
 // never disagree. `__APP__` and `__OWNER__` are filled in per project (or by /init.sh from the repo's git remote).
-export const PIPELINE = "Asheryram/infra_template_multideployment/.github/workflows/shiplet.yml@saas";
+export const PIPELINE = "Asheryram/infra_template_multideployment/.github/workflows/shiplet.yml@shiplet-v1";
 export const cpUrl = () => (process.env.PUBLIC_URL ?? "https://shiplet.yramz.site").replace(/\/$/, "");
 
 export const INFRA_YML = `# Tells Shiplet how to run this repo. Reference: __CP__/docs#infra-yml
@@ -16,8 +16,10 @@ services:
     databases: []                   # a Postgres database per environment, e.g.:
     #  - inject_as: DATABASE_URL
     #    auto_create: [preview]     # every pull request gets its own, from your preview data
-    # A preview's database takes 5 connections at once (develop 10, staging 20): keep your app's pool below that
-    # (Prisma: ?connection_limit=3 on the URL; node-postgres: max: 3).
+    #    scrub_file: .infradeploy/seed/scrub.sql   # optional: the SQL that cleans preview data, reviewed in git
+    # A preview's database takes 5 connections at once (develop 10, staging 20): size your pool with the injected
+    # DATABASE_POOL_SIZE (node-postgres: max; Prisma: ?connection_limit= on the URL in your start script).
+    # build: false                  # only if your own CI already builds and pushes this image (see the docs)
 
 # migrate:                          # run before each rollout (needs a database above)
 #   service: app
@@ -155,14 +157,14 @@ jobs:
     outputs:
       tag: \${{ steps.tag.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: tag
         run: echo "tag=sha-\${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
-      - uses: docker/login-action@v3   # Docker Hub; for another registry add registry: <host>
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0 (Docker Hub; another registry: add registry: <host>)
         with:
           username: \${{ secrets.DOCKERHUB_USERNAME }}
           password: \${{ secrets.DOCKERHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           push: true
           tags: __OWNER__/__APP__:\${{ steps.tag.outputs.tag }}   # the same image as infra.yml

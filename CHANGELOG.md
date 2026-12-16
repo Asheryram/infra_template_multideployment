@@ -6,7 +6,22 @@ the `infra.yml` format. Anything that changes either is listed here. Breaking ch
 
 ## Unreleased
 
+### Added
+- Shiplet workflows are released as `shiplet-v1` (moves to compatible releases) and `shiplet-v1.x.y` (never moves),
+  made with `scripts/release-shiplet.sh`. New repos use `@shiplet-v1`; repos on `@saas` keep working, with a warning.
+  (`v1` stays the self-hosted release.)
+- `infra.yml`: `build: false` on a service: your own CI builds and pushes `<image>:sha-<12>`; the Shiplet run waits for
+  it and refuses an image whose `org.opencontainers.image.revision` label names another commit.
+- `infra.yml`: `scrub_file` / `check_file` on a database: cleaning SQL kept in the repo. Shiplet reads it from the
+  production branch only and uses a new version once an admin approves it (project → Databases).
+- Next to each injected database URL, `<NAME>_POOL_SIZE` (`DATABASE_URL` → `DATABASE_POOL_SIZE`): 3 / 8 / 18 / 20 by
+  class, under the connection caps.
+- Agent 0.6.1: a failed deploy carries 300 lines per container of the app's output (secrets blanked); the control
+  plane keeps it with that deploy for 3 days (job page, and the Logs page lists recent failures).
+
 ### Changed
+- Every action in the workflows is pinned to a commit of its current release, all on Node 24 (checkout 7.0.1,
+  github-script 9.0.0, setup-buildx 4.4.1, login 4.8.0, build-push 7.4.0, setup-python 7.1.0).
 - SaaS agent 0.6.0 short-polls the control plane instead of holding a request open for 25 s. On Vercel this cuts the
   control plane's provisioned memory from one function running all day to a few seconds an hour. Jobs start within
   `AGENT_POLL_SECONDS` (default 10 s) instead of about 1.5 s. Run `sudo infra-agent-update` on each server: agents

@@ -11,6 +11,7 @@
 import { pool, q } from "./db";
 import { Denied, atLeast, type Org } from "./orgs";
 import { SEALED, liveEnvs, type Project } from "./vars";
+import { governing, repoSql } from "./repo-sql";
 
 export const ENV = /^[a-z0-9]([a-z0-9-]{0,28}[a-z0-9])?$/;
 export const DBID = /^[a-z0-9-]+:[A-Za-z_][A-Za-z0-9_]*$/;
@@ -132,8 +133,11 @@ export async function setPreviewData(org: Org, p: Project, userId: string, login
   if (!atLeast(org.role, "maintainer")) throw new Denied(403, "changing preview data needs the maintainer role");
   if (d.db && !DBID.test(d.db)) throw new Denied(403, "bad database id");
   if (!["empty", "env", "url", "link", "upload"].includes(d.source)) throw new Denied(403, "unknown source");
-  const scrub = (d.scrub ?? "").trim(), check = (d.check ?? "").trim();
-  if (scrub.length > 100000 || check.length > 100000) throw new Denied(403, "SQL: at most 100 000 characters");
+  const formScrub = (d.scrub ?? "").trim(), formCheck = (d.check ?? "").trim();
+  if (formScrub.length > 100000 || formCheck.length > 100000) throw new Denied(403, "SQL: at most 100 000 characters");
+  // cleaning SQL from the repo (approved by an admin) wins over what the form says
+  const repo = governing(await repoSql(p.id), d.db);
+  const scrub = repo ? repo.approved_scrub : formScrub, check = repo ? repo.approved_check : formCheck;
   if (d.source === "env") {
     if (!ENV.test(d.from ?? "")) throw new Denied(403, "choose an environment");
     if (d.from === "prod" && !atLeast(org.role, "admin")) throw new Denied(403, "copying production data needs the admin role");
@@ -155,12 +159,12 @@ export async function setPreviewData(org: Org, p: Project, userId: string, login
     sealed: d.source === "url" || d.source === "link" ? d.sealed! : null,
     key_id: ["url", "link", "upload"].includes(d.source) ? d.keyId! : null,
     upload_url: d.source === "upload" ? d.uploadUrl! : null, upload_id: d.source === "upload" ? d.uploadId! : null,
-    scrub_sql: scrub, check_sql: check, no_scrub: !!d.noScrub && !scrub,
+    scrub_sql: formScrub, check_sql: formCheck, no_scrub: !!d.noScrub && !scrub,
   };
   const c = await pool.connect();
   try {
     await c.query("BEGIN");
-    const params = templateParams(p.id, row);
+    const params = templateParams(p.id, { ...row, scrub_sql: scrub, check_sql: check });
     const { rows: [j] } = await c.query<{ id: string }>(
       `INSERT INTO jobs (project_id, server_id, action, env, params, requested_by) VALUES ($1, $2, 'db', 'template', $3, $4) RETURNING id`,
       [p.id, p.server_id, JSON.stringify(params), `user:${login}`]);
@@ -172,7 +176,7 @@ export async function setPreviewData(org: Org, p: Project, userId: string, login
       [p.id, row.db_id, row.source, row.from_env, row.sealed, row.key_id, row.upload_url, row.upload_id, row.scrub_sql, row.check_sql,
        row.no_scrub, j.id, userId]);
     await c.query("INSERT INTO audit (actor, action, detail, org_id) VALUES ($1, 'db:preview-data', $2, $3)",
-      [`user:${login}`, `${p.app}${d.db ? ` ${d.db}` : ""} source=${d.source}${row.from_env ? ` from=${row.from_env}` : ""}${scrub ? " scrubbed" : ""}${check ? " checked" : ""} job=${j.id}`, org.id]);
+      [`user:${login}`, `${p.app}${d.db ? ` ${d.db}` : ""} source=${d.source}${row.from_env ? ` from=${row.from_env}` : ""}${scrub ? " scrubbed" : ""}${check ? " checked" : ""}${repo ? ` (SQL from the repo, ${repo.approved_hash!.slice(0, 12)})` : ""} job=${j.id}`, org.id]);
     await c.query("COMMIT");
     return j.id;
   } catch (e) { await c.query("ROLLBACK"); throw e; } finally { c.release(); }
@@ -186,7 +190,11 @@ export async function rebuildPreviewData(org: Org, p: Project, login: string, db
   if (row.source === "upload") throw new Denied(403, "an upload is used once: upload the file again");
   if (row.key_id && row.key_id !== p.enc_key_id) throw new Denied(403, "the server's key changed: enter the link again");
   if (row.source === "env" && row.from_env === "prod" && !atLeast(org.role, "admin")) throw new Denied(403, "copying production data needs the admin role");
-  const id = await queue(org, p, login, { ...templateParams(p.id, row), env: "template" }, `rebuild preview data${db ? ` ${db}` : ""}`);
+  const repo = governing(await repoSql(p.id), db);
+  const sql = repo ? { scrub_sql: repo.approved_scrub, check_sql: repo.approved_check } : {};
+  if (row.source === "env" && row.from_env === "prod" && !(repo ? repo.approved_scrub : row.scrub_sql))
+    throw new Denied(403, "data from production must be cleaned: add clean-up SQL");
+  const id = await queue(org, p, login, { ...templateParams(p.id, { ...row, ...sql }), env: "template" }, `rebuild preview data${db ? ` ${db}` : ""}`);
   await q("UPDATE preview_data SET last_job = $3 WHERE project_id = $1 AND db_id = $2", [p.id, db, id]);
   return id;
 }
