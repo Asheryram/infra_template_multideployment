@@ -1,6 +1,6 @@
 // The files an app repo needs to use Shiplet: one source for the dashboard's Setup tab, /init.sh and /docs, so they
 // never disagree. `__APP__` and `__OWNER__` are filled in per project (or by /init.sh from the repo's git remote).
-export const PIPELINE = "Asheryram/infra_template_multideployment/.github/workflows/shiplet.yml@shiplet-v1";
+export const PIPELINE = "Asheryram/infra_template_multideployment/.github/workflows/shiplet.yml@saas";   // → @shiplet-v1 once the first release tag is pushed (scripts/release-shiplet.sh)
 export const cpUrl = () => (process.env.PUBLIC_URL ?? "https://shiplet.yramz.site").replace(/\/$/, "");
 
 export const INFRA_YML = `# Tells Shiplet how to run this repo. Reference: __CP__/docs#infra-yml

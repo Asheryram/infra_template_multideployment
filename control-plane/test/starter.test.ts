@@ -11,7 +11,7 @@ test("the starter files are filled in and name the hosted pipeline", () => {
   assert.match(y, /^name: my-shop\b/m);
   assert.match(y, /image: ghcr\.io\/kofi-dev\/my-shop\b/);       // registries want lowercase
   assert.doesNotMatch(y + fill(WORKFLOW_YML, { app: "a", owner: "b" }) + fill(AGENTS_MD, { app: "a", owner: "b" }), /__[A-Z]+__/);
-  assert.match(fill(WORKFLOW_YML, { app: "a", owner: "b" }), /uses: Asheryram\/infra_template_multideployment\/\.github\/workflows\/shiplet\.yml@shiplet-v1/);
+  assert.match(fill(WORKFLOW_YML, { app: "a", owner: "b" }), /uses: Asheryram\/infra_template_multideployment\/\.github\/workflows\/shiplet\.yml@saas/);
   assert.match(WORKFLOW_YML, /id-token: write/);
 });
 
