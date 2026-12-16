@@ -12,8 +12,11 @@ on:
     paths: [.github/shiplet-version]
   workflow_dispatch:            # re-run a release whose tags failed to push (the version file still decides)
 
+# The release commit changes workflow files (nested calls pinned to the version), and GitHub never lets the built-in
+# GITHUB_TOKEN push workflow changes. So the push uses RELEASE_TOKEN, a repository secret: a fine-grained token for
+# this repository only, with Contents: read and write and Workflows: read and write. It is only used here.
 permissions:
-  contents: write               # push the release tags; nothing else
+  contents: read
 
 concurrency:
   group: release-shiplet
@@ -25,10 +28,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Release token
+        env:
+          HAS: ${{ secrets.RELEASE_TOKEN != '' }}
+        run: |
+          [[ $HAS == true ]] || { echo "::error::Add the repository secret RELEASE_TOKEN (see the top of release-shiplet.yml), then re-run this workflow."; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0        # the script compares with earlier releases
           fetch-tags: true
+          token: ${{ secrets.RELEASE_TOKEN }}
       - name: Version
         id: v
         run: |
